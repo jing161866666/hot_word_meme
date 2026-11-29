@@ -1,0 +1,77 @@
+# ============================================================
+# 热梗雷达 配置文件
+# 修改后无需重装，下次运行自动生效
+# ============================================================
+
+# 时区：定时任务按此时区触发
+timezone: "Asia/Shanghai"
+
+# 定时：每天 08:00 采集；每周一 08:20 汇总上一周（可在 CLI 里手动跑）
+schedule:
+  daily: "08:00"
+  weekly_day: "mon"      # mon/tue/wed/thu/fri/sat/sun
+  weekly: "08:20"
+
+collect:
+  timeout: 20            # 单请求超时（秒）
+  retries: 3             # 失败重试次数
+  delay: 1.2             # 请求间隔（秒）
+  max_items_per_platform: 80
+  platforms:
+    baidu:
+      enabled: true
+    bilibili:
+      enabled: true
+      popular_pages: 3   # 热门视频页数，每页 20 条
+      include_ranking: true
+    weibo:
+      enabled: true
+      source: "auto"     # auto=优先官方接口，失败走今日热榜/备用镜像；official=只用官方
+      tophub_node: "KqndgxeLl9"
+    xiaohongshu:
+      enabled: true
+      mode: "tophub"     # tophub=今日热榜小红书榜（默认，免登录）；official=用 cookie 调官方接口
+      tophub_node: "L4MdA5ldxD"
+      seed_keywords:     # 必应兜底检索时使用的种子词，可按你的赛道改
+        - "穿搭"
+        - "美妆"
+        - "美食"
+        - "旅行"
+        - "职场"
+        - "情绪"
+      queries:
+        - "小红书 热梗"
+        - "小红书 流行语"
+        - "小红书 新词"
+
+# 需要登录态的 cookie。留空则对应平台走免登录降级方案。
+# 也可用环境变量覆盖：HOTMEME_WEIBO_COOKIE / HOTMEME_XIAOHONGSHU_COOKIE
+cookies:
+  weibo: ""
+  xiaohongshu: ""
+
+analysis:
+  top_candidates: 12     # 每周输出多少个候选热梗
+  min_freq: 1            # 词最少出现次数（冷启动建议 1；连续采集 2 周后可调到 2-3）
+  min_doc_freq: 1        # 词最少出现在几条内容里（冷启动建议 1，稳定后调到 2）
+  min_platforms: 1       # 至少覆盖几个平台
+  baseline_weeks: 4      # 用过去几周做“新词”基线
+  max_term_len: 12       # 词最大长度（字符）
+  extra_stopwords: []    # 自定义停用词
+
+examples:
+  per_meme_min: 20       # 每条热梗至少检索多少条用例
+  per_meme_max: 30       # 最多保留多少条
+  bing_pages: 2          # 必应抓几页（每页 10 条）
+  bilibili_pages: 2      # B 站搜索抓几页（每页 20 条）
+  enable_weibo: true     # 有 cookie 时是否用微博搜索补量
+  request_delay: 1.5     # 用例检索请求间隔（秒）
+
+paths:
+  db: "data/hotmeme.db"
+  export_dir: "exports"
+  log_dir: "logs"
+
+report:
+  title: "全网新词与热梗周报"
+  top_titles_in_summary: 3
