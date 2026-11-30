@@ -8,9 +8,8 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.blocking import BlockingScheduler
 from apscheduler.triggers.cron import CronTrigger
 
-from .collect.service import run_collection
 from .config import Config
-from .pipeline import run_weekly
+from .pipeline import run_daily, run_weekly
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -29,9 +28,9 @@ def parse_hhmm(value: str) -> dtime:
 
 
 def _job_daily(cfg: Config) -> None:
-    log.info("定时任务触发：每日采集")
+    log.info("定时任务触发：每日采集 + 刷新本周候选")
     with Store(cfg.path("paths.db")) as store:
-        run_collection(cfg, store)
+        run_daily(cfg, store)
 
 
 def _job_weekly(cfg: Config) -> None:
@@ -76,8 +75,8 @@ def serve(cfg: Config, catch_up: bool = True) -> None:
         replace_existing=True,
     )
 
-    log.info("调度器已启动（%s）：每天 %s 采集；每周%s %s 生成周报", tz_name, daily_at.strftime("%H:%M"),
-             weekly_day, weekly_at.strftime("%H:%M"))
+    log.info("调度器已启动（%s）：每天 %s 采集并刷新当周候选；每周%s %s 生成上周汇总", tz_name,
+             daily_at.strftime("%H:%M"), weekly_day, weekly_at.strftime("%H:%M"))
     now = datetime.now(tz)
     for job in scheduler.get_jobs():
         try:

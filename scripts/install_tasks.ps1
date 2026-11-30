@@ -38,11 +38,11 @@ $settings = New-ScheduledTaskSettingsSet `
 
 Register-ScheduledTask -TaskName "HotMeme-Daily" `
     -Action $actionDaily -Trigger $triggerDaily -Settings $settings -Force `
-    -Description "热梗雷达：每天 $DailyTime 采集百度/B站/微博/小红书热词" | Out-Null
+    -Description "热梗雷达：每天 $DailyTime 采集并刷新当周候选热词表" | Out-Null
 
 Register-ScheduledTask -TaskName "HotMeme-Weekly" `
     -Action $actionWeekly -Trigger $triggerWeekly -Settings $settings -Force `
-    -Description "热梗雷达：每周$WeeklyDay $WeeklyTime 汇总候选热梗并检索用例" | Out-Null
+    -Description "热梗雷达：每周$WeeklyDay $WeeklyTime 汇总上一周热梗并补齐用例" | Out-Null
 
 Write-Host "已注册计划任务："
 Get-ScheduledTask -TaskName "HotMeme-*" | Select-Object TaskName, State | Format-Table -AutoSize

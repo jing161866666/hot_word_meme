@@ -89,7 +89,15 @@ def _candidate_type(row: Any) -> str:
     return "高频热词"
 
 
-def _overview(ws: Worksheet, week: str, candidates: list[Any], examples: list[Any], items: int, title: str) -> None:
+def _overview(
+    ws: Worksheet,
+    week: str,
+    candidates: list[Any],
+    examples: list[Any],
+    items: int,
+    title: str,
+    mode: str = "weekly",
+) -> None:
     ws.sheet_view.showGridLines = False
     ws.merge_cells("A1:H1")
     ws["A1"] = title
@@ -97,14 +105,25 @@ def _overview(ws: Worksheet, week: str, candidates: list[Any], examples: list[An
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 34
 
+    status = "每日更新中" if mode == "daily" else "周度汇总"
     ws.merge_cells("A2:H2")
     ws["A2"] = (
-        f"周期：{week}  |  生成：{datetime.now():%Y-%m-%d %H:%M}  |  "
-        f"内容 {items} 条  |  热梗 {len(candidates)} 个  |  用例 {len(examples)} 条"
+        f"周期：{week}  |  更新：{datetime.now():%Y-%m-%d %H:%M}  |  "
+        f"内容 {items} 条  |  热梗 {len(candidates)} 个  |  用例 {len(examples)} 条  |  {status}"
     )
     ws["A2"].font = SUBTITLE_FONT
     ws["A2"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[2].height = 20
+
+    ws.merge_cells("A3:H3")
+    if mode == "daily":
+        note = "本周进行中：每天 08:00 采集后自动刷新候选热词；每周一 08:20 补齐 20–30 条用例并生成周度汇总。"
+    else:
+        note = "本表为周度汇总，候选热梗与用例已补齐。"
+    ws["A3"] = note
+    ws["A3"].font = SUBTITLE_FONT
+    ws["A3"].alignment = Alignment(horizontal="left", vertical="center")
+    ws.row_dimensions[3].height = 18
 
     headers = ["排名", "热梗", "综合得分", "出现次数", "覆盖内容", "平台数", "用例数", "类型"]
     _write_header(ws, 4, headers)
@@ -256,7 +275,7 @@ def _log_sheet(ws: Worksheet, rows: list[Any]) -> None:
     ws.freeze_panes = "A2"
 
 
-def build_report(store: Store, week: str, cfg: Config) -> Path:
+def build_report(store: Store, week: str, cfg: Config, mode: str = "weekly") -> Path:
     start_d, end_d = parse_week(week)
     start, end = start_d.isoformat(), end_d.isoformat()
 
@@ -275,7 +294,7 @@ def build_report(store: Store, week: str, cfg: Config) -> Path:
 
     ws0 = wb.active
     ws0.title = "概览"
-    _overview(ws0, week, candidates, examples, item_count, title)
+    _overview(ws0, week, candidates, examples, item_count, title, mode=mode)
 
     _candidates_sheet(wb.create_sheet("候选热梗"), candidates)
     _examples_sheet(wb.create_sheet("热梗用例"), examples)

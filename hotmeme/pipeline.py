@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
 from .analyze import build_candidates, parse_week, shift_week, week_bounds, week_label
+from .collect.service import run_collection
 from .config import Config
 from .examples import ExampleCollector
 from .report import build_report
@@ -19,6 +20,30 @@ def resolve_week(cfg: Config, week: str | None, this_week: bool) -> str:
         return week
     today = datetime.now(ZoneInfo(cfg.get("timezone", "Asia/Shanghai"))).date()
     return week_label(today) if this_week else shift_week(week_label(today), -1)
+
+
+def run_daily_report(cfg: Config, store: Store, run_date: str | None = None, mode: str = "daily") -> dict:
+    """采集后刷新“本周”表格里的候选热词，不重新检索用例。"""
+    tz = ZoneInfo(cfg.get("timezone", "Asia/Shanghai"))
+    day = date.fromisoformat(run_date) if run_date else datetime.now(tz).date()
+    week = week_label(day)
+    rows = build_candidates(store, week, cfg)
+    if rows:
+        store.replace_candidates(week, rows)
+        store.delete_examples_except(week, [r["term"] for r in rows])
+        for cand in store.get_candidates(week):
+            existing = len(store.get_examples(week, cand["term"]))
+            if existing:
+                store.set_example_count(week, cand["term"], existing)
+    path = build_report(store, week, cfg, mode=mode)
+    log.info("本周候选已刷新：%s（%s 个候选）-> %s", week, len(store.get_candidates(week)), path)
+    return {"week": week, "path": str(path), "candidates": len(store.get_candidates(week))}
+
+
+def run_daily(cfg: Config, store: Store, platforms: list[str] | None = None, run_date: str | None = None) -> dict:
+    result = run_collection(cfg, store, platforms=platforms, run_date=run_date)
+    result["report"] = run_daily_report(cfg, store, run_date=result["run_date"])
+    return result
 
 
 def run_weekly(

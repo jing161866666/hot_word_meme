@@ -10,7 +10,7 @@ from .collect import PLATFORM_NAMES
 from .collect.service import run_collection
 from .config import load
 from .logging_setup import setup_logging
-from .pipeline import run_weekly
+from .pipeline import run_daily, run_weekly
 from .store import Store
 
 log = logging.getLogger("hotmeme.cli")
@@ -48,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _cmd_collect(cfg, store, args) -> int:
+def _cmd_collect(cfg, store, args, daily: bool = False) -> int:
     raw_platforms = getattr(args, "platforms", "") or ""
     platforms = [p.strip() for p in raw_platforms.split(",") if p.strip()] or None
     if platforms:
@@ -56,13 +56,18 @@ def _cmd_collect(cfg, store, args) -> int:
         if unknown:
             log.error("未知平台：%s（可选：%s）", ",".join(unknown), ",".join(PLATFORM_NAMES))
             return 2
-    result = run_collection(cfg, store, platforms=platforms, run_date=args.date)
+    if daily:
+        result = run_daily(cfg, store, platforms=platforms, run_date=args.date)
+    else:
+        result = run_collection(cfg, store, platforms=platforms, run_date=args.date)
     print(f"\n采集完成：{result['run_date']}，共 {result['total']} 条，词条 {result['terms']} 个")
     for name, info in result["summary"].items():
         if info["status"] == "ok":
             print(f"  {PLATFORM_NAMES.get(name, name):<4} 成功  {info['count']:>4} 条  {info['elapsed']:.1f}s")
         else:
             print(f"  {PLATFORM_NAMES.get(name, name):<4} 失败  {info.get('error', '')[:80]}")
+    if "report" in result:
+        print(f"  本周候选已刷新：{result['report']['path']}")
     return 0 if result["total"] > 0 else 1
 
 
@@ -110,8 +115,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     store = Store(cfg.path("paths.db"))
     try:
-        if args.command in ("collect", "daily"):
+        if args.command == "collect":
             return _cmd_collect(cfg, store, args)
+        if args.command == "daily":
+            return _cmd_collect(cfg, store, args, daily=True)
         if args.command == "weekly":
             return _cmd_weekly(cfg, store, args)
         if args.command == "status":
