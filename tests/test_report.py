@@ -25,6 +25,24 @@ class ReportTest(unittest.TestCase):
         self.cfg = Config(data, self.root)
         self.cfg.ensure_dirs()
         self.store = Store(self.root / "t.db")
+        self.store.upsert_items(
+            [
+                {
+                    "platform": "weibo",
+                    "item_id": "1",
+                    "board": "微博热搜",
+                    "title": "今天你city不city啊",
+                    "url": "https://weibo.com/1",
+                    "author": "",
+                    "hot_value": 100.0,
+                    "rank": 1,
+                    "published_at": "",
+                    "collected_at": "2026-11-25T08:00:00",
+                    "run_date": "2026-11-25",
+                    "extra": '{"snippet": "网友：太city了"}',
+                }
+            ]
+        )
         self.store.replace_candidates(
             "2026-W48",
             [
@@ -72,8 +90,10 @@ class ReportTest(unittest.TestCase):
         path = build_report(self.store, "2026-W48", self.cfg)
         self.assertTrue(path.exists())
         wb = load_workbook(path)
-        self.assertEqual(wb.sheetnames, ["概览", "候选热梗", "热梗用例", "每日热词", "抓取日志"])
+        self.assertEqual(wb.sheetnames, ["概览", "候选热梗", "词条上下文", "热梗用例", "每日热词", "抓取日志"])
         self.assertEqual(wb["候选热梗"]["B2"].value, "city不city")
+        self.assertIn("city不city", str(wb["候选热梗"]["N2"].value))
+        self.assertIn("今天你city不city", str(wb["词条上下文"]["E2"].value))
         self.assertEqual(wb["热梗用例"]["B2"].value, "city不city")
         self.assertEqual(wb["热梗用例"]["F2"].hyperlink.target, "https://www.bilibili.com/video/BV1xx")
 

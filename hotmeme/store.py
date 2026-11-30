@@ -229,6 +229,22 @@ class Store:
         ).fetchall()
         return [str(r[0]) for r in rows]
 
+    def contexts_for_term(self, start: str, end: str, term: str, limit: int = 8) -> list[sqlite3.Row]:
+        """返回包含该词的原始抓取内容，供候选词展示上下文。"""
+        pattern = f"%{term.replace('%', chr(92) + '%').replace('_', chr(92) + '_')}%"
+        return list(
+            self.conn.execute(
+                """
+                SELECT platform, title, url, run_date, extra
+                FROM items
+                WHERE run_date >= ? AND run_date < ? AND title LIKE ? ESCAPE '\\'
+                ORDER BY run_date DESC, platform
+                LIMIT ?
+                """,
+                (start, end, pattern, limit),
+            )
+        )
+
     # ---------------- daily terms ----------------
     def replace_daily_terms(self, run_date: str, rows: list[dict[str, Any]]) -> None:
         with self.transaction() as conn:

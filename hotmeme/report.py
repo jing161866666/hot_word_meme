@@ -168,9 +168,10 @@ def _overview(
     ws.row_dimensions[note_row].height = 62
 
 
-def _candidates_sheet(ws: Worksheet, rows: list[Any]) -> None:
+def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str] | None = None) -> None:
+    context_map = context_map or {}
     headers = ["排名", "热梗", "综合得分", "出现次数", "覆盖内容", "平台数", "覆盖平台",
-               "新词度", "热度增幅", "凝聚度", "用例数", "类型", "示例标题"]
+               "新词度", "热度增幅", "凝聚度", "用例数", "类型", "示例标题", "抓取上下文"]
     _write_header(ws, 1, headers)
     for idx, row in enumerate(rows, start=1):
         platforms = "、".join(PLATFORM_NAMES.get(p, p) for p in _decode_list(row["platforms"]))
@@ -189,23 +190,56 @@ def _candidates_sheet(ws: Worksheet, rows: list[Any]) -> None:
             int(row["example_count"] or 0),
             _candidate_type(row),
             " / ".join(titles[:3]),
+            context_map.get(row["term"], ""),
         ]
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=idx + 1, column=col, value=value)
-            cell.alignment = LEFT if col in (7, 13) else CENTER
+            cell.alignment = LEFT if col in (7, 13, 14) else CENTER
     _style_body(ws, 2, len(rows) + 1, len(headers))
     for r in range(2, len(rows) + 2):
         ws.cell(row=r, column=2).font = Font(name="微软雅黑", size=10, bold=True)
-        ws.row_dimensions[r].height = 30
-    _fit_columns(ws, [6, 20, 11, 10, 10, 9, 14, 9, 10, 9, 9, 12, 48])
+        ws.row_dimensions[r].height = 36
+    _fit_columns(ws, [6, 20, 11, 10, 10, 9, 14, 9, 10, 9, 9, 12, 38, 52])
     ws.freeze_panes = "C2"
     if rows:
-        ws.auto_filter.ref = f"A1:M{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:N{len(rows) + 1}"
         ws.conditional_formatting.add(
             f"C2:C{len(rows) + 1}",
             ColorScaleRule(start_type="min", start_color="FFF2CC", mid_type="percentile", mid_value=50,
                            mid_color="FFD966", end_type="max", end_color="F4B183"),
         )
+
+
+def _contexts_sheet(ws: Worksheet, rows: list[dict[str, Any]]) -> None:
+    headers = ["序号", "热梗", "平台", "日期", "标题", "上下文", "链接"]
+    _write_header(ws, 1, headers)
+    for idx, row in enumerate(rows, start=1):
+        values = [
+            idx,
+            row["term"],
+            PLATFORM_NAMES.get(row["platform"], row["platform"]),
+            row["date"],
+            row["title"],
+            row["context"],
+            row["url"],
+        ]
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=idx + 1, column=col, value=value)
+            cell.alignment = CENTER if col in (1, 3, 4) else LEFT
+        link_cell = ws.cell(row=idx + 1, column=7)
+        if row["url"]:
+            link_cell.hyperlink = row["url"]
+            link_cell.font = LINK_FONT
+        ws.row_dimensions[idx + 1].height = 42
+    _style_body(ws, 2, len(rows) + 1, len(headers))
+    for r in range(2, len(rows) + 2):
+        cell = ws.cell(row=r, column=7)
+        if cell.hyperlink:
+            cell.font = LINK_FONT
+    _fit_columns(ws, [6, 16, 8, 12, 40, 52, 42])
+    ws.freeze_panes = "C2"
+    if rows:
+        ws.auto_filter.ref = f"A1:G{len(rows) + 1}"
 
 
 def _examples_sheet(ws: Worksheet, rows: list[Any]) -> None:
@@ -321,17 +355,44 @@ def build_report(
     wb = Workbook()
     title = str(cfg.get("report.title", "全网新词与热梗周报"))
 
+    context_rows: list[dict[str, Any]] = []
+    context_map: dict[str, str] = {}
+    for cand in candidates:
+        term = cand["term"]
+        for item in store.contexts_for_term(start, end, term, limit=6):
+            try:
+                extra = json.loads(item["extra"] or "{}")
+            except (ValueError, TypeError):
+                extra = {}
+            snippet = str(extra.get("snippet") or extra.get("content") or "")[:160]
+            context = f"{item['title']}｜{snippet}" if snippet else item["title"]
+            context_rows.append(
+                {
+                    "term": term,
+                    "platform": item["platform"],
+                    "date": item["run_date"],
+                    "title": item["title"],
+                    "context": context,
+                    "url": item["url"] or "",
+                }
+            )
+            context_map.setdefault(
+                term,
+                f"[{PLATFORM_NAMES.get(item['platform'], item['platform'])}] {context[:90]}",
+            )
+
     ws0 = wb.active
     ws0.title = "概览"
     _overview(ws0, week, candidates, examples, item_count, title, mode=mode)
 
-    _candidates_sheet(wb.create_sheet("候选热梗"), candidates)
+    _candidates_sheet(wb.create_sheet("候选热梗"), candidates, context_map)
+    _contexts_sheet(wb.create_sheet("词条上下文"), context_rows)
     _examples_sheet(wb.create_sheet("热梗用例"), examples)
     _daily_sheet(wb.create_sheet("每日热词"), daily)
     _log_sheet(wb.create_sheet("抓取日志"), fetch_rows)
 
     ws0.sheet_properties.tabColor = "1F4E79"
-    for name in ("候选热梗", "热梗用例", "每日热词"):
+    for name in ("候选热梗", "词条上下文", "热梗用例", "每日热词"):
         wb[name].sheet_properties.tabColor = "2E75B6"
 
     if output_path is None:

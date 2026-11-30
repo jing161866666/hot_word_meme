@@ -160,24 +160,34 @@ class LLMClient:
         return results
 
     def segment(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """对标题做语义分词，返回 [{"id":1,"terms":[...]}]。"""
+        """对标题做语义分词，返回 [{"id":1,"terms":[...]}]。单批失败会重试/跳过，不影响其他批次。"""
         results: list[dict[str, Any]] = []
         for start in range(0, len(rows), self.segment_batch_size):
             batch = rows[start : start + self.segment_batch_size]
             payload = json.dumps(batch, ensure_ascii=False)
-            content = self.chat(
-                [
-                    {"role": "system", "content": SEGMENT_PROMPT},
-                    {"role": "user", "content": "待分词标题（JSON）：\n" + payload + "\n\n只输出 JSON 数组。"},
-                ],
-                max_tokens=2000,
-            )
-            parsed = _extract_json(content)
-            if isinstance(parsed, dict):
-                parsed = parsed.get("results") or parsed.get("items") or []
-            if not isinstance(parsed, list):
-                raise LLMError("LLM 分词返回的不是数组")
-            results.extend(x for x in parsed if isinstance(x, dict))
+            parsed: list[dict[str, Any]] = []
+            for attempt, max_tokens in enumerate((3000, 4500), start=1):
+                try:
+                    content = self.chat(
+                        [
+                            {"role": "system", "content": SEGMENT_PROMPT},
+                            {"role": "user", "content": "待分词标题（JSON）：\n" + payload + "\n\n只输出 JSON 数组。"},
+                        ],
+                        max_tokens=max_tokens,
+                    )
+                    if not (content or "").strip():
+                        raise LLMError("LLM 返回为空")
+                    data = _extract_json(content)
+                    if isinstance(data, dict):
+                        data = data.get("results") or data.get("items") or []
+                    if not isinstance(data, list):
+                        raise LLMError("LLM 分词返回的不是数组")
+                    parsed = [x for x in data if isinstance(x, dict)]
+                    break
+                except Exception as exc:
+                    log.warning("LLM 分词批次失败（第 %s/%s 批，尝试 %s）：%s", start // self.segment_batch_size + 1,
+                                (len(rows) - 1) // self.segment_batch_size + 1, attempt, exc)
+            results.extend(parsed)
             log.info("LLM 分词 %s/%s 条标题", min(start + self.segment_batch_size, len(rows)), len(rows))
         return results
 
@@ -224,6 +234,9 @@ def extract_terms_for_date(cfg: Config, store: Store, run_date: str, client: LLM
         mapping = segment_titles(cfg, items, client=client)
     except Exception as exc:
         log.warning("LLM 分词失败（%s），本次回退到 jieba 候选", exc)
+        return 0
+    if not mapping:
+        log.warning("LLM 分词没有产出任何词，本次回退到 jieba 候选")
         return 0
 
     now_iso = datetime.now().isoformat(timespec="seconds")
