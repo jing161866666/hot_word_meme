@@ -61,7 +61,7 @@ llm:
   api_key_env: "DASHSCOPE_API_KEY"
   timeout: 90
   batch_size: 12                         # 每次送多少个候选词给模型（review 模式）
-  segment_batch_size: 10                 # 每次送多少条标题给模型（segment 模式）
+  segment_batch_size: 20                 # 每次送多少条标题给模型（segment 模式）
   min_confidence: 0.6                    # review 模式：低于该置信度的候选丢弃
   max_candidates: 80                     # review 模式：每次最多复核多少个候选
   on_error: "keep"                       # 接口失败时：keep=保留原候选（不中断自动化），drop=全部丢弃

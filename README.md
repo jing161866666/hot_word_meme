@@ -10,7 +10,9 @@
 
 ![热梗用例](docs/02_用例.png)
 
-示例文件：[docs/sample_report.xlsx](docs/sample_report.xlsx)（2026-W48 实跑结果：7 条候选热梗、196 条用例）
+示例文件：[docs/sample_report.xlsx](docs/sample_report.xlsx)（2026-W48 完整周报：7 条候选热梗、196 条用例）
+
+最新每日表：[docs/热梗周报_2026-W49.xlsx](docs/热梗周报_2026-W49.xlsx)（2026-11-30，LLM 分词后 12 个候选，含抓取上下文）
 
 ---
 
