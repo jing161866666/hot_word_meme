@@ -8,6 +8,7 @@ from .analyze import build_candidates, parse_week, shift_week, week_bounds, week
 from .collect.service import run_collection
 from .config import Config
 from .examples import ExampleCollector
+from .llm import review_candidates
 from .report import build_report
 from .store import Store
 
@@ -28,6 +29,11 @@ def run_daily_report(cfg: Config, store: Store, run_date: str | None = None, mod
     day = date.fromisoformat(run_date) if run_date else datetime.now(tz).date()
     week = week_label(day)
     rows = build_candidates(store, week, cfg)
+    raw_count = len(rows)
+    if cfg.get("llm.enabled"):
+        rows = review_candidates(cfg, rows)
+        if raw_count and not rows:
+            log.warning("LLM 复核后没有保留任何候选词，本周候选表将为空")
     if rows:
         store.replace_candidates(week, rows)
         store.delete_examples_except(week, [r["term"] for r in rows])
@@ -35,6 +41,10 @@ def run_daily_report(cfg: Config, store: Store, run_date: str | None = None, mod
             existing = len(store.get_examples(week, cand["term"]))
             if existing:
                 store.set_example_count(week, cand["term"], existing)
+    elif raw_count:
+        # LLM 复核后全部不通过：清空本周候选，避免展示旧数据
+        store.replace_candidates(week, [])
+        store.delete_examples_except(week, [])
     path = build_report(store, week, cfg, mode=mode)
     log.info("本周候选已刷新：%s（%s 个候选）-> %s", week, len(store.get_candidates(week)), path)
     return {"week": week, "path": str(path), "candidates": len(store.get_candidates(week))}
@@ -76,6 +86,12 @@ def run_weekly(
             f"{label} 没有可汇总的数据。请先运行 `python -m hotmeme daily` 采集，"
             "或用 `--this-week` 汇总本周已采集的数据。"
         )
+
+    raw_count = len(rows)
+    if cfg.get("llm.enabled"):
+        rows = review_candidates(cfg, rows)
+        if raw_count and not rows:
+            log.warning("LLM 复核后没有保留任何候选词，本周将生成空候选表")
 
     start_d, end_d = parse_week(label)
     item_count = store.item_count_between(start_d.isoformat(), end_d.isoformat())

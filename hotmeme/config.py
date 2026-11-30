@@ -29,6 +29,18 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "cookies": {"weibo": "", "xiaohongshu": ""},
+    "llm": {
+        "enabled": False,
+        "base_url": "https://api.deepseek.com",
+        "model": "deepseek-chat",
+        "api_key": "",
+        "api_key_env": "DEEPSEEK_API_KEY",
+        "timeout": 90,
+        "batch_size": 12,
+        "min_confidence": 0.6,
+        "max_candidates": 80,
+        "on_error": "keep",
+    },
     "analysis": {
         "top_candidates": 12,
         "min_freq": 1,

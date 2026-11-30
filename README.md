@@ -135,6 +135,51 @@ analysis:
   baseline_weeks: 4    # 用过去几周做“新词”基线
 ```
 
+### 可选：接入 LLM 复核新词/热梗
+
+默认关闭。开启后，每天/每周生成候选时，会把「候选词 + 出现标题」批量送给大模型复核：
+
+- **分词纠错**：例如把错切的 `不city` 合并为 `city不city`
+- **判断是否为新词/热梗**：普通词、新闻词、人名地名、错切碎片直接丢弃，**不写入候选表**
+- **置信度过滤**：低于 `min_confidence` 的候选丢弃
+
+```yaml
+llm:
+  enabled: true
+  base_url: "https://api.deepseek.com"
+  model: "deepseek-chat"
+  api_key: ""                    # 建议留空，用环境变量
+  api_key_env: "DEEPSEEK_API_KEY"
+  batch_size: 12
+  min_confidence: 0.6
+  on_error: "keep"               # 接口失败时保留原候选，避免自动化中断；严格模式改成 drop
+```
+
+设置 Key（二选一）：
+
+```powershell
+# 方式一：环境变量（推荐）
+$env:DEEPSEEK_API_KEY = "sk-..."
+python -m hotmeme daily
+
+# 方式二：直接填到 config.yaml 的 llm.api_key
+```
+
+也支持其他 OpenAI 兼容接口，例如通义：
+
+```yaml
+llm:
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  model: "qwen-plus"
+  api_key_env: "DASHSCOPE_API_KEY"
+```
+
+说明：
+
+- 原始内容（items）和每日词表仍然保留，用于词频/趋势统计；**只有“候选热梗”表会被 LLM 过滤**。
+- 每天约 80 个候选、每批 12 个，约 7 次请求；周报再复核一次。
+- 没有配 Key 或接口失败时，默认按 `on_error: keep` 保留原候选，自动化不会中断。
+
 ### 平台与数据源
 
 | 平台 | 默认数据源 | 是否需要登录 |

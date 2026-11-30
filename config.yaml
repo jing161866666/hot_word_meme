@@ -50,6 +50,20 @@ cookies:
   weibo: ""
   xiaohongshu: ""
 
+# 可选：让大模型复核候选词（分词纠错 + 判断是否为新词/热梗，不通过则不写入候选表）
+# 打开前先填 Key，或用环境变量 DEEPSEEK_API_KEY
+llm:
+  enabled: false
+  base_url: "https://api.deepseek.com"   # OpenAI 兼容接口；通义填 https://dashscope.aliyuncs.com/compatible-mode/v1
+  model: "deepseek-chat"                 # 通义可用 qwen-plus
+  api_key: ""                            # 建议留空，用环境变量
+  api_key_env: "DEEPSEEK_API_KEY"
+  timeout: 90
+  batch_size: 12                         # 每次送多少个候选词给模型
+  min_confidence: 0.6                    # 低于该置信度的候选丢弃
+  max_candidates: 80                     # 每次最多复核多少个候选
+  on_error: "keep"                       # 接口失败时：keep=保留原候选（不中断自动化），drop=全部丢弃
+
 analysis:
   top_candidates: 12     # 每周输出多少个候选热梗
   min_freq: 1            # 词最少出现次数（冷启动建议 1；连续采集 2 周后可调到 2-3）
