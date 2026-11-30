@@ -186,6 +186,14 @@ class Store:
             )
         return len(rows)
 
+    def delete_items(self, run_date: str, platform: str | None = None) -> None:
+        """删除某天（某平台）的旧快照，保证重复运行不会累积重复内容。"""
+        with self.transaction() as conn:
+            if platform:
+                conn.execute("DELETE FROM items WHERE run_date=? AND platform=?", (run_date, platform))
+            else:
+                conn.execute("DELETE FROM items WHERE run_date=?", (run_date,))
+
     def items_between(self, start: str, end: str, platforms: list[str] | None = None) -> list[sqlite3.Row]:
         sql = "SELECT * FROM items WHERE run_date >= ? AND run_date < ?"
         args: list[Any] = [start, end]

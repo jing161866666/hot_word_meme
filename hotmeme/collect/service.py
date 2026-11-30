@@ -61,6 +61,8 @@ def run_collection(
             items = dedupe_items(items)[:max_items]
             for item in items:
                 item["run_date"] = run_date
+            if items:
+                store.delete_items(run_date, name)
             count = store.upsert_items(items)
             elapsed = time.perf_counter() - started
             store.log_fetch(run_date, name, "ok", count, elapsed, "", now.isoformat(timespec="seconds"))
