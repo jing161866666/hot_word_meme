@@ -5,7 +5,8 @@ import json
 import unittest
 
 from hotmeme.config import DEFAULTS, Config
-from hotmeme.llm import LLMError, LLMClient, _extract_json, review_candidates
+from hotmeme.llm import LLMClient, LLMError, _extract_json, review_candidates, segment_titles
+from hotmeme.store import Store
 
 
 def row(term: str, score: float = 0.5, titles: list[str] | None = None) -> dict:
@@ -57,7 +58,7 @@ class LLMReviewTest(unittest.TestCase):
         self.assertEqual(_extract_json('前言 [{"term": "y"}] 后记'), [{"term": "y"}])
 
     def test_review_keeps_meme_and_corrects_segmentation(self):
-        rows = [row("city不city", 0.7), row("不city", 0.6), row("短剧", 0.8)]
+        rows = [row("city不city", 0.7), row("不city", 0.6, ["被city不city洗脑了"]), row("短剧", 0.8)]
         kept = review_candidates(self.cfg, rows, client=FakeClient())
         terms = [r["term"] for r in kept]
         self.assertIn("city不city", terms)
@@ -89,6 +90,55 @@ class LLMReviewTest(unittest.TestCase):
         cfg = Config(data, ".")
         with self.assertRaises(LLMError):
             LLMClient(cfg)
+
+    def test_segment_filters_sentence_fragments(self):
+        class FakeSegmenter:
+            def segment(self, rows):
+                return [{"id": 0, "terms": ["飞学", "想要一个深圳", "暖到离谱", "belike"]}]
+
+        items = [{"platform": "bilibili", "item_id": "1", "title": "飞学是什么梗"}]
+        cfg = copy.deepcopy(DEFAULTS)
+        mapping = segment_titles(Config(cfg, "."), items, client=FakeSegmenter())
+        self.assertEqual(mapping[("bilibili", "1")], ["飞学", "belike"])
+
+    def test_segment_stores_only_llm_terms(self):
+        import tempfile
+        from pathlib import Path
+
+        class FakeSegmenter:
+            def segment(self, rows):
+                return [{"id": 0, "terms": ["飞学"]}, {"id": 1, "terms": ["短剧"]}]
+
+        tmp = tempfile.TemporaryDirectory()
+        store = Store(Path(tmp.name) / "t.db")
+        try:
+            store.upsert_items(
+                [
+                    {
+                        "platform": "bilibili", "item_id": "1", "board": "", "title": "飞学",
+                        "url": "", "author": "", "hot_value": 1.0, "rank": 1,
+                        "published_at": "", "collected_at": "2026-11-30T08:00:00",
+                        "run_date": "2026-11-30", "extra": None,
+                    },
+                    {
+                        "platform": "weibo", "item_id": "2", "board": "", "title": "短剧",
+                        "url": "", "author": "", "hot_value": 1.0, "rank": 1,
+                        "published_at": "", "collected_at": "2026-11-30T08:00:00",
+                        "run_date": "2026-11-30", "extra": None,
+                    },
+                ]
+            )
+            from hotmeme.llm import extract_terms_for_date
+
+            count = extract_terms_for_date(
+                Config(copy.deepcopy(DEFAULTS), "."), store, "2026-11-30", client=FakeSegmenter()
+            )
+            self.assertEqual(count, 2)
+            rows = store.llm_terms_between("2026-11-30", "2026-12-01")
+            self.assertEqual({r["term"] for r in rows}, {"飞学", "短剧"})
+        finally:
+            store.close()
+            tmp.cleanup()
 
 
 if __name__ == "__main__":

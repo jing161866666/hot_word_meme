@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import logging
+import shutil
+import sqlite3
+import tempfile
 from datetime import date, datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .analyze import build_candidates, parse_week, shift_week, week_bounds, week_label
 from .collect.service import run_collection
 from .config import Config
 from .examples import ExampleCollector
-from .llm import review_candidates
+from .llm import extract_terms_for_date, review_candidates
 from .report import build_report
 from .store import Store
 
@@ -30,7 +34,7 @@ def run_daily_report(cfg: Config, store: Store, run_date: str | None = None, mod
     week = week_label(day)
     rows = build_candidates(store, week, cfg)
     raw_count = len(rows)
-    if cfg.get("llm.enabled"):
+    if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "review":
         rows = review_candidates(cfg, rows)
         if raw_count and not rows:
             log.warning("LLM 复核后没有保留任何候选词，本周候选表将为空")
@@ -52,8 +56,50 @@ def run_daily_report(cfg: Config, store: Store, run_date: str | None = None, mod
 
 def run_daily(cfg: Config, store: Store, platforms: list[str] | None = None, run_date: str | None = None) -> dict:
     result = run_collection(cfg, store, platforms=platforms, run_date=run_date)
+    if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "segment":
+        extract_terms_for_date(cfg, store, result["run_date"])
     result["report"] = run_daily_report(cfg, store, run_date=result["run_date"])
     return result
+
+
+def run_review(cfg: Config, store: Store, run_date: str | None = None, out_path: str | None = None) -> dict:
+    """用 LLM 重跑某天的分词与候选，输出审核副本，不覆盖正式周报、不改主库。"""
+    tz = ZoneInfo(cfg.get("timezone", "Asia/Shanghai"))
+    day = date.fromisoformat(run_date) if run_date else datetime.now(tz).date()
+    week = week_label(day)
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="hotmeme-review-"))
+    tmp_db = tmp_dir / "review.db"
+    try:
+        dst = sqlite3.connect(tmp_db)
+        store.conn.backup(dst)
+        dst.close()
+
+        with Store(tmp_db) as tmp_store:
+            cfg.set("llm.segment_batch_size", 20)
+            term_count = 0
+            if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "segment":
+                term_count = extract_terms_for_date(cfg, tmp_store, day.isoformat())
+            rows = build_candidates(tmp_store, week, cfg)
+            tmp_store.replace_candidates(week, rows)
+
+            if out_path:
+                target = Path(out_path)
+            else:
+                stamp = datetime.now().strftime("%Y%m%d_%H%M")
+                target = cfg.path("paths.export_dir") / f"审核_热梗_{week}_{stamp}.xlsx"
+
+            path = build_report(tmp_store, week, cfg, mode="review", output_path=target)
+        log.info("审核副本已生成：%s（LLM 词条 %s，候选 %s）", path, term_count, len(rows))
+        return {
+            "week": week,
+            "path": str(path),
+            "llm_terms": term_count,
+            "candidates": len(rows),
+            "rows": rows,
+        }
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def run_weekly(
@@ -88,7 +134,7 @@ def run_weekly(
         )
 
     raw_count = len(rows)
-    if cfg.get("llm.enabled"):
+    if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "review":
         rows = review_candidates(cfg, rows)
         if raw_count and not rows:
             log.warning("LLM 复核后没有保留任何候选词，本周将生成空候选表")

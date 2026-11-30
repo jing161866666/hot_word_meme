@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import sys
 from typing import Sequence
@@ -10,7 +11,7 @@ from .collect import PLATFORM_NAMES
 from .collect.service import run_collection
 from .config import load
 from .logging_setup import setup_logging
-from .pipeline import run_daily, run_weekly
+from .pipeline import run_daily, run_review, run_weekly
 from .store import Store
 
 log = logging.getLogger("hotmeme.cli")
@@ -43,6 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_serve = sub.add_parser("serve", help="常驻调度：每天 08:00 采集，每周一生成周报")
     p_serve.add_argument("--no-catch-up", action="store_true", help="启动时不补跑当天遗漏的采集")
+
+    p_review = sub.add_parser("review", help="用 LLM 重跑某天，输出审核副本（不覆盖正式周报）")
+    p_review.add_argument("--date", default=None, help="日期 YYYY-MM-DD（默认今天）")
+    p_review.add_argument("--out", default=None, help="审核文件输出路径")
 
     sub.add_parser("status", help="查看数据库与最近运行状态")
     return parser
@@ -87,6 +92,24 @@ def _cmd_weekly(cfg, store, args) -> int:
     return 0
 
 
+def _cmd_review(cfg, store, args) -> int:
+    result = run_review(cfg, store, run_date=args.date, out_path=args.out)
+    print(f"\n审核副本：{result['path']}")
+    print(f"  周期 {result['week']} | LLM 词条 {result['llm_terms']} 个 | 候选 {result['candidates']} 个\n")
+    for idx, row in enumerate(result["rows"][:30], start=1):
+        try:
+            titles = json.loads(row.get("sample_titles") or "[]")
+            platforms = json.loads(row.get("platforms") or "[]")
+        except (ValueError, TypeError):
+            titles, platforms = [], []
+        sample = titles[0][:42] if titles else ""
+        print(
+            f"{idx:>2}. {row['term']:<12} 得分 {row['score']:.3f} | "
+            f"词频 {row['freq']} | 内容 {row['doc_freq']} | {'/'.join(platforms)} | {sample}"
+        )
+    return 0
+
+
 def _cmd_status(cfg, store, args) -> int:
     summary = store.summary()
     print(f"配置文件：{cfg.source}")
@@ -121,6 +144,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _cmd_collect(cfg, store, args, daily=True)
         if args.command == "weekly":
             return _cmd_weekly(cfg, store, args)
+        if args.command == "review":
+            return _cmd_review(cfg, store, args)
         if args.command == "status":
             return _cmd_status(cfg, store, args)
         if args.command == "serve":

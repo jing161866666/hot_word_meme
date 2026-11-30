@@ -30,13 +30,15 @@ DEFAULTS: dict[str, Any] = {
     },
     "cookies": {"weibo": "", "xiaohongshu": ""},
     "llm": {
-        "enabled": False,
-        "base_url": "https://api.deepseek.com",
-        "model": "deepseek-chat",
+        "enabled": True,
+        "mode": "segment",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "model": "qwen4-max",
         "api_key": "",
-        "api_key_env": "DEEPSEEK_API_KEY",
+        "api_key_env": "DASHSCOPE_API_KEY",
         "timeout": 90,
         "batch_size": 12,
+        "segment_batch_size": 10,
         "min_confidence": 0.6,
         "max_candidates": 80,
         "on_error": "keep",
@@ -120,9 +122,27 @@ def default_config_path() -> Path:
     return Path(__file__).resolve().parent.parent / "config.yaml"
 
 
+def _load_dotenv(root: Path) -> None:
+    """读取项目根目录的 .env（已被 gitignore），不覆盖已有环境变量。"""
+    env_file = root / ".env"
+    if not env_file.exists():
+        return
+    try:
+        lines = env_file.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
 def load(path: str | Path | None = None) -> Config:
     cfg_path = Path(path) if path else default_config_path()
     cfg_path = cfg_path.resolve()
+    _load_dotenv(cfg_path.parent)
     user: dict[str, Any] = {}
     if cfg_path.exists():
         with cfg_path.open("r", encoding="utf-8") as fh:

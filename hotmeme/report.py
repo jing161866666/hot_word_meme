@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import os
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -15,6 +17,10 @@ from .analyze import parse_week
 from .collect import PLATFORM_NAMES
 from .config import Config
 from .store import Store
+
+from .text import canonical
+
+log = logging.getLogger(__name__)
 
 TITLE_FONT = Font(name="微软雅黑", size=18, bold=True, color="1F4E79")
 SUBTITLE_FONT = Font(name="微软雅黑", size=10, color="808080")
@@ -105,7 +111,7 @@ def _overview(
     ws["A1"].alignment = Alignment(horizontal="left", vertical="center")
     ws.row_dimensions[1].height = 34
 
-    status = "每日更新中" if mode == "daily" else "周度汇总"
+    status = {"daily": "每日更新中", "review": "审核预览（未覆盖正式表）"}.get(mode, "周度汇总")
     ws.merge_cells("A2:H2")
     ws["A2"] = (
         f"周期：{week}  |  更新：{datetime.now():%Y-%m-%d %H:%M}  |  "
@@ -118,6 +124,8 @@ def _overview(
     ws.merge_cells("A3:H3")
     if mode == "daily":
         note = "本周进行中：每天 08:00 采集后自动刷新候选热词；每周一 08:20 补齐 20–30 条用例并生成周度汇总。"
+    elif mode == "review":
+        note = "审核预览：用 LLM 重跑分词与候选筛选，未覆盖正式周报；确认后再生成正式表。"
     else:
         note = "本表为周度汇总，候选热梗与用例已补齐。"
     ws["A3"] = note
@@ -275,7 +283,28 @@ def _log_sheet(ws: Worksheet, rows: list[Any]) -> None:
     ws.freeze_panes = "A2"
 
 
-def build_report(store: Store, week: str, cfg: Config, mode: str = "weekly") -> Path:
+def _save_workbook(wb: Workbook, path: Path) -> Path:
+    """先写临时文件再替换，避免目标文件被 Excel 占用时写失败。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.stem + ".tmp.xlsx")
+    wb.save(tmp)
+    try:
+        os.replace(tmp, path)
+        return path
+    except PermissionError:
+        alt = path.with_name(f"{path.stem}_{datetime.now():%Y%m%d_%H%M%S}.xlsx")
+        os.replace(tmp, alt)
+        log.warning("目标文件被占用，已另存为：%s", alt)
+        return alt
+
+
+def build_report(
+    store: Store,
+    week: str,
+    cfg: Config,
+    mode: str = "weekly",
+    output_path: str | Path | None = None,
+) -> Path:
     start_d, end_d = parse_week(week)
     start, end = start_d.isoformat(), end_d.isoformat()
 
@@ -305,8 +334,8 @@ def build_report(store: Store, week: str, cfg: Config, mode: str = "weekly") -> 
     for name in ("候选热梗", "热梗用例", "每日热词"):
         wb[name].sheet_properties.tabColor = "2E75B6"
 
-    out_dir = cfg.path("paths.export_dir")
-    out_dir.mkdir(parents=True, exist_ok=True)
-    path = out_dir / f"热梗周报_{week}.xlsx"
-    wb.save(path)
-    return path
+    if output_path is None:
+        path = cfg.path("paths.export_dir") / f"热梗周报_{week}.xlsx"
+    else:
+        path = Path(output_path)
+    return _save_workbook(wb, path)

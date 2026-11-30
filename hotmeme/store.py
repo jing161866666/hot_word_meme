@@ -88,6 +88,19 @@ CREATE TABLE IF NOT EXISTS fetch_log (
     error TEXT,
     created_at TEXT
 );
+
+CREATE TABLE IF NOT EXISTS llm_terms (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_date TEXT NOT NULL,
+    platform TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    term TEXT NOT NULL,
+    confidence REAL DEFAULT 0,
+    reason TEXT,
+    created_at TEXT,
+    UNIQUE (run_date, platform, item_id, term)
+);
+CREATE INDEX IF NOT EXISTS idx_llm_terms_date ON llm_terms(run_date);
 """
 
 
@@ -301,6 +314,31 @@ class Store:
                 "SELECT * FROM fetch_log WHERE run_date=? ORDER BY id", (run_date,)
             )
         )
+
+    # ---------------- LLM 分词结果 ----------------
+    def replace_llm_terms(self, run_date: str, rows: list[dict[str, Any]]) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM llm_terms WHERE run_date=?", (run_date,))
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT OR IGNORE INTO llm_terms(run_date, platform, item_id, term, confidence, reason, created_at)
+                    VALUES (:run_date,:platform,:item_id,:term,:confidence,:reason,:created_at)
+                    """,
+                    rows,
+                )
+
+    def llm_terms_between(self, start: str, end: str) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                "SELECT * FROM llm_terms WHERE run_date >= ? AND run_date < ? ORDER BY run_date, platform, item_id",
+                (start, end),
+            )
+        )
+
+    def llm_term_count(self, run_date: str) -> int:
+        row = self.conn.execute("SELECT COUNT(*) FROM llm_terms WHERE run_date=?", (run_date,)).fetchone()
+        return int(row[0])
 
     def summary(self) -> dict[str, int]:
         def one(sql: str) -> int:

@@ -4,11 +4,14 @@ import json
 import logging
 import os
 import re
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
 import requests
 
 from .config import Config
+from .store import Store
+from .text import canonical
 
 log = logging.getLogger(__name__)
 
@@ -23,8 +26,10 @@ SYSTEM_PROMPT = """你是一名中文网络热梗编辑，负责给“热词雷�
 必须排除：
 - 新闻事件词、时政/社会新闻主体；
 - 人名、地名、机构名、作品名、品牌名、产品名；
+- 博主名、网络ID、角色名、粉丝昵称（如“XX女王”“XX哥”）；
 - 普通名词/动词/形容词（如“短剧”“考编”“主播”）；
 - 分词错误产生的碎片（如“个充电”“不印”“考完”）；
+- 没有标题上下文证据的生造缩写/拼接词；
 - 平台名、榜单套话。
 
 分词纠错：
@@ -32,12 +37,46 @@ SYSTEM_PROMPT = """你是一名中文网络热梗编辑，负责给“热词雷�
 - 例如 “city不city” 不应被拆成 “city” + “不city”。
 
 只输出 JSON 数组，不要 Markdown、不要解释。数组元素格式：
-{"term": "原候选词", "keep": true/false, "type": "新词|热梗|普通词|新闻词|人名|错切", "confidence": 0.0, "corrected": null, "reason": "不超过20字"}
+{"term": "原候选词", "keep": true, "type": "热梗", "confidence": 0.92, "corrected": null, "reason": "不超过20字"}
+{"term": "普通词", "keep": false, "type": "普通词", "confidence": 0.9, "corrected": null, "reason": "普通名词"}
+
+硬性要求：
+- confidence 必须是 0.6 到 1.0 之间的数字，不要填 0；
+- term 必须原样返回候选词，不要改写；
+- 只输出 JSON 数组，不要输出任何其它文字。
 """
 
 
 class LLMError(RuntimeError):
     pass
+
+
+SEGMENT_PROMPT = """你是中文分词与网络热词编辑。请对每条标题做语义分词，抽取其中值得进入“热词库”的词。
+
+只丢弃这些：
+- 旧词、常见词、已经进入日常词典的普通词；
+- 普通名词/动词/形容词（如“短剧”“考编”“航天员”）；
+- 新闻事件词、人名、地名、机构名、作品名、品牌名、博主ID、角色名；
+- 平台名、榜单套话、纯数字、错切碎片。
+
+保留这些（哪怕只出现一次）：
+- 新词、网络热梗、流行语、梗句式、圈层黑话、生活方式新表达；
+- 在标题里被当作“梗/新说法”使用的词或短语。
+
+要求：
+- 每条标题 0-5 个词，每词 2-10 个字；
+- 只输出可以独立成立的“词/固定搭配/梗名”，不要输出句子片段；
+- 不要输出包含“的/了/吗/呢/吧/一个/这个/那个/就是/真的/有点/想要/感觉”等虚词或口语填充的片段；
+- 不要输出“暖到离谱”“想要一个深圳”这种程度补语/句子碎片；
+- 保留标题里的原始写法，不要改写、不要翻译；
+- 只输出 JSON 数组，不要 Markdown、不要解释。
+
+好例子：飞学、belike、三蹦子、雪假、带壳宝宝、city不city、班味
+坏例子：想要一个深圳（句子片段）、暖到离谱（程度补语）、短剧（普通词）
+
+输出格式：
+[{"id": 1, "terms": ["飞学", "belike"]}, {"id": 2, "terms": []}]
+"""
 
 
 def _extract_json(text: str) -> Any:
@@ -66,13 +105,14 @@ class LLMClient:
         self.model = str(cfg.get("llm.model", "deepseek-chat"))
         self.timeout = int(cfg.get("llm.timeout", 90))
         self.batch_size = max(1, int(cfg.get("llm.batch_size", 12)))
+        self.segment_batch_size = max(1, int(cfg.get("llm.segment_batch_size", 10)))
         key = str(cfg.get("llm.api_key") or "").strip()
         env_name = str(cfg.get("llm.api_key_env", "DEEPSEEK_API_KEY"))
         self.api_key = key or os.environ.get(env_name, "").strip()
         if not self.api_key:
             raise LLMError(f"未配置 LLM API Key：请在 config.yaml 的 llm.api_key 填写，或设置环境变量 {env_name}")
 
-    def chat(self, messages: list[dict[str, str]], temperature: float = 0.1, max_tokens: int = 1500) -> str:
+    def chat(self, messages: list[dict[str, str]], temperature: float = 0.0, max_tokens: int = 1500) -> str:
         url = f"{self.base_url}/chat/completions"
         resp = requests.post(
             url,
@@ -119,6 +159,92 @@ class LLMClient:
             log.info("LLM 复核 %s/%s 个候选词", min(start + self.batch_size, len(items)), len(items))
         return results
 
+    def segment(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """对标题做语义分词，返回 [{"id":1,"terms":[...]}]。"""
+        results: list[dict[str, Any]] = []
+        for start in range(0, len(rows), self.segment_batch_size):
+            batch = rows[start : start + self.segment_batch_size]
+            payload = json.dumps(batch, ensure_ascii=False)
+            content = self.chat(
+                [
+                    {"role": "system", "content": SEGMENT_PROMPT},
+                    {"role": "user", "content": "待分词标题（JSON）：\n" + payload + "\n\n只输出 JSON 数组。"},
+                ],
+                max_tokens=2000,
+            )
+            parsed = _extract_json(content)
+            if isinstance(parsed, dict):
+                parsed = parsed.get("results") or parsed.get("items") or []
+            if not isinstance(parsed, list):
+                raise LLMError("LLM 分词返回的不是数组")
+            results.extend(x for x in parsed if isinstance(x, dict))
+            log.info("LLM 分词 %s/%s 条标题", min(start + self.segment_batch_size, len(rows)), len(rows))
+        return results
+
+
+def segment_titles(cfg: Config, items: Iterable[Any], client: LLMClient | None = None) -> dict[tuple[str, str], list[str]]:
+    """返回 {(platform, item_id): [term, ...]}。"""
+    items = list(items)
+    if not items:
+        return {}
+    rows = [{"id": idx, "title": str(item["title"])[:120]} for idx, item in enumerate(items)]
+    client = client or LLMClient(cfg)
+    parsed = client.segment(rows)
+    by_id = {int(x.get("id", -1)): x.get("terms") or [] for x in parsed if str(x.get("id", "")).isdigit()}
+
+    out: dict[tuple[str, str], list[str]] = {}
+    bad_parts = ("的", "了", "吗", "呢", "吧", "啊", "呀", "哦", "嗯", "一个", "这个", "那个",
+                 "就是", "真的", "有点", "想要", "感觉", "我们", "你们", "他们")
+    for idx, item in enumerate(items):
+        terms: list[str] = []
+        for raw in by_id.get(idx, []):
+            term = str(raw).strip()
+            if not (2 <= len(term) <= 10):
+                continue
+            if term.isdigit() or not any(ch.isalnum() for ch in term):
+                continue
+            if any(part in term for part in bad_parts):
+                continue
+            if term[0] in "想要感真太很好暖笑让给":
+                continue
+            if term not in terms:
+                terms.append(term)
+        if terms:
+            out[(item["platform"], item["item_id"])] = terms[:5]
+    return out
+
+
+def extract_terms_for_date(cfg: Config, store: Store, run_date: str, client: LLMClient | None = None) -> int:
+    """对某天的标题做 LLM 分词并入库；失败时返回 0，由调用方回退到 jieba。"""
+    start = date.fromisoformat(run_date)
+    items = store.items_between(run_date, (start + timedelta(days=1)).isoformat())
+    if not items:
+        return 0
+    try:
+        mapping = segment_titles(cfg, items, client=client)
+    except Exception as exc:
+        log.warning("LLM 分词失败（%s），本次回退到 jieba 候选", exc)
+        return 0
+
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    rows: list[dict[str, Any]] = []
+    for item in items:
+        for term in mapping.get((item["platform"], item["item_id"]), []):
+            rows.append(
+                {
+                    "run_date": run_date,
+                    "platform": item["platform"],
+                    "item_id": item["item_id"],
+                    "term": term,
+                    "confidence": 0.9,
+                    "reason": "LLM 分词",
+                    "created_at": now_iso,
+                }
+            )
+    store.replace_llm_terms(run_date, rows)
+    log.info("LLM 分词入库：%s 条标题 -> %s 个词", len(items), len(rows))
+    return len(rows)
+
 
 def _decode_titles(raw: Any, limit: int = 4) -> list[str]:
     try:
@@ -153,10 +279,9 @@ def review_candidates(
         client = client or LLMClient(cfg)
         results = client.review(items)
     except Exception as exc:
-        log.error("LLM 复核失败：%s", exc)
+        log.warning("LLM 复核跳过（%s）；按 llm.on_error=%s 处理", exc, cfg.get("llm.on_error", "keep"))
         if str(cfg.get("llm.on_error", "keep")).lower() == "drop":
             return []
-        log.warning("按 llm.on_error=keep 保留原候选")
         return rows
 
     verdict = {}
@@ -173,19 +298,32 @@ def review_candidates(
         if not info:
             log.info("LLM 未返回结果，默认丢弃：%s", term)
             continue
-        if not info.get("keep"):
+        keep = info.get("keep")
+        if isinstance(keep, str):
+            keep = keep.strip().lower() in ("true", "1", "yes", "y", "是")
+        if not keep:
             log.info("LLM 判定不是新词/热梗，丢弃：%s（%s）", term, info.get("reason", ""))
             continue
         try:
             confidence = float(info.get("confidence", 0))
         except (TypeError, ValueError):
             confidence = 0.0
+        if confidence <= 0:
+            # 模型偶发不填置信度，但明确 keep=true 时按及格线处理
+            confidence = 0.7
         if confidence < min_conf:
             log.info("LLM 置信度不足，丢弃：%s（%.2f）", term, confidence)
             continue
 
         corrected = str(info.get("corrected") or "").strip()
-        final_term = corrected if corrected and corrected != "null" else term
+        if corrected in ("", "null", "None", term):
+            corrected = ""
+        if corrected:
+            titles = _decode_titles(row.get("sample_titles"))
+            if not any(canonical(corrected) in canonical(t) for t in titles):
+                log.info("LLM 纠错词在标题中无证据，忽略纠正：%s -> %s", term, corrected)
+                corrected = ""
+        final_term = corrected or term
         if final_term != term:
             log.info("LLM 纠正分词：%s -> %s", term, final_term)
             row = dict(row)

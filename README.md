@@ -135,50 +135,60 @@ analysis:
   baseline_weeks: 4    # 用过去几周做“新词”基线
 ```
 
-### 可选：接入 LLM 复核新词/热梗
+### LLM 复核新词/热梗（默认启用）
 
-默认关闭。开启后，每天/每周生成候选时，会把「候选词 + 出现标题」批量送给大模型复核：
+`llm.enabled` 控制开关。仓库里的配置默认开启，但 **Key 只放在本地 `.env`（已 gitignore）**；没有 Key 时会自动跳过复核，不影响采集。
 
-- **分词纠错**：例如把错切的 `不city` 合并为 `city不city`
-- **判断是否为新词/热梗**：普通词、新闻词、人名地名、错切碎片直接丢弃，**不写入候选表**
+开启后，每天/每周生成候选时，会把「候选词 + 出现标题」批量送给大模型复核：
+
+- **分词纠错**：例如把错切的 `不city` 合并为 `city不city`（纠正词必须能在标题中找到证据）
+- **判断是否为新词/热梗**：普通词、新闻词、人名地名、博主 ID、错切碎片直接丢弃，**不写入候选表**
 - **置信度过滤**：低于 `min_confidence` 的候选丢弃
 
 ```yaml
 llm:
   enabled: true
-  base_url: "https://api.deepseek.com"
-  model: "deepseek-chat"
-  api_key: ""                    # 建议留空，用环境变量
-  api_key_env: "DEEPSEEK_API_KEY"
-  batch_size: 12
+  mode: "segment"                # segment=LLM 直接分词并只丢旧词；review=只复核 jieba 候选
+  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+  model: "qwen4-max"             # 也可换 qwen-max / qwen-plus 降成本
+  api_key: ""                    # 不要填在这里
+  api_key_env: "DASHSCOPE_API_KEY"
+  batch_size: 12                 # review 模式每批候选数
+  segment_batch_size: 20         # segment 模式每批标题数
   min_confidence: 0.6
   on_error: "keep"               # 接口失败时保留原候选，避免自动化中断；严格模式改成 drop
 ```
 
-设置 Key（二选一）：
+设置 Key：
 
 ```powershell
-# 方式一：环境变量（推荐）
-$env:DEEPSEEK_API_KEY = "sk-..."
-python -m hotmeme daily
+# 项目根目录已有 .env.example，复制成 .env 后填入
+Copy-Item .env.example .env
+# .env 内容：DASHSCOPE_API_KEY=sk-...
 
-# 方式二：直接填到 config.yaml 的 llm.api_key
+# 或者临时用环境变量
+$env:DASHSCOPE_API_KEY = "sk-..."
+python -m hotmeme daily
 ```
 
-也支持其他 OpenAI 兼容接口，例如通义：
+也支持其他 OpenAI 兼容接口，例如 DeepSeek：
 
 ```yaml
 llm:
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  model: "qwen-plus"
-  api_key_env: "DASHSCOPE_API_KEY"
+  base_url: "https://api.deepseek.com"
+  model: "deepseek-chat"
+  api_key_env: "DEEPSEEK_API_KEY"
 ```
 
 说明：
 
+- **`mode: "segment"`（默认）**：LLM 直接对标题做语义分词，只丢弃旧词/普通词；候选由 LLM 词条统计，不再依赖 jieba 分词。
+- **`mode: "review"`**：仍用 jieba 产出候选，再由 LLM 复核（兼容旧行为）。
+- 审核预览：`python -m hotmeme review --date 2026-11-30` 会复制一份临时库重跑，输出 `exports/审核_热梗_*.xlsx`，**不覆盖正式周报**。
 - 原始内容（items）和每日词表仍然保留，用于词频/趋势统计；**只有“候选热梗”表会被 LLM 过滤**。
-- 每天约 80 个候选、每批 12 个，约 7 次请求；周报再复核一次。
-- 没有配 Key 或接口失败时，默认按 `on_error: keep` 保留原候选，自动化不会中断。
+- 每天约 201 条标题、每批 20 条，约 11 次请求；周报再复核一次。
+- 没有配 Key 或接口失败时，自动回退到 jieba 候选，自动化不会中断。
+- 不要把 Key 写进 `config.yaml` 或提交到 Git；`.env` 已在 `.gitignore` 中。
 
 ### 平台与数据源
 

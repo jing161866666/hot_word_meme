@@ -197,15 +197,61 @@ def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any
             if stats[shorter].get("source") == "token" and stats[term]["freq"] >= 0.4 * stats[shorter]["freq"]:
                 stats.pop(shorter, None)
 
-    candidates = [
-        s
-        for s in stats.values()
-        if s["freq"] >= min_freq
-        and s["doc_freq"] >= min_doc
-        and len(s["platforms"]) >= min_platforms
-        and not is_name_like(s["term"])
-        and not is_common_word(s["term"])
-    ]
+    # 如果启用了 LLM 分词，以 LLM 结果为准，不再使用 jieba 的候选
+    llm_rows = (
+        store.llm_terms_between(start, end)
+        if str(cfg.get("llm.mode", "segment")) == "segment"
+        else []
+    )
+    if llm_rows:
+        item_titles = {(it["platform"], it["item_id"]): (it["title"] or "") for it in items}
+        stats = {}
+        term_titles = defaultdict(list)
+        for row in llm_rows:
+            term = row["term"]
+            stat = stats.setdefault(
+                term,
+                {
+                    "term": term,
+                    "freq": 0,
+                    "doc_freq": 0,
+                    "platforms": set(),
+                    "pmi": 0.0,
+                    "entropy": 0.0,
+                    "source": "llm",
+                    "titles": [],
+                },
+            )
+            stat["freq"] += 1
+            stat["doc_freq"] += 1
+            stat["platforms"].add(row["platform"])
+            title = item_titles.get((row["platform"], row["item_id"]), "")
+            if title:
+                if len(term_titles[term]) < 6:
+                    term_titles[term].append(truncate(title, 90))
+                if len(stat["titles"]) < 5:
+                    stat["titles"].append(truncate(title, 90))
+
+    candidates = (
+        [
+            s
+            for s in stats.values()
+            if s["freq"] >= min_freq
+            and s["doc_freq"] >= min_doc
+            and len(s["platforms"]) >= min_platforms
+            and len(s["term"]) >= 2
+        ]
+        if llm_rows
+        else [
+            s
+            for s in stats.values()
+            if s["freq"] >= min_freq
+            and s["doc_freq"] >= min_doc
+            and len(s["platforms"]) >= min_platforms
+            and not is_name_like(s["term"])
+            and not is_common_word(s["term"])
+        ]
+    )
     if not candidates:
         return []
 
@@ -274,7 +320,10 @@ def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any
 
     # 冷启动（无历史基线）时只保留“梗特征”候选，避免退化成新闻热词榜
     has_baseline = bool(baseline_titles)
-    if has_baseline:
+    if llm_rows:
+        # LLM 已经做过“只丢旧词”的筛选，这里不再用启发式门槛二次过滤
+        gated = candidates
+    elif has_baseline:
         gated = [
             c
             for c in candidates
@@ -287,7 +336,7 @@ def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any
         ]
     else:
         gated = [c for c in candidates if c["marker"] > 0 and c["news_ratio"] < 0.6]
-    if len(gated) < min(3, top_n):
+    if not llm_rows and len(gated) < min(3, top_n):
         seen_ids = {id(c) for c in gated}
         extras = [c for c in candidates if id(c) not in seen_ids][: max(0, min(3, top_n) - len(gated))]
         for cand in extras:
