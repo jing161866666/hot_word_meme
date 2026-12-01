@@ -41,18 +41,19 @@ def run_daily_report(
     day = date.fromisoformat(run_date) if run_date else datetime.now(tz).date()
     week = week_label(day)
     daily_top = int(cfg.get("analysis.daily_top_candidates", 20))
-    cfg.set("analysis.top_candidates", max(40, daily_top))
+    cfg.set("analysis.top_candidates", max(60, daily_top * 3))
+    cfg.set("llm.max_candidates", max(40, daily_top * 2))
     rows = build_candidates(store, week, cfg, day=day.isoformat())
     raw_count = len(rows)
     if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "review":
-        reviewed = review_candidates(cfg, rows)
+        reviewed = review_candidates(cfg, rows[:40])
         kept_terms = {r["term"] for r in reviewed}
-        # “每天至少 20 条”：复核删太多时，用未通过的高分词补足（标记 fallback）
-        extras = [r for r in rows if r["term"] not in kept_terms]
+        # 复核不足 20 条时，只从未送审的尾部候选补足，避免把“本意旧词”又补回来
+        tail = [r for r in rows[40:] if r["term"] not in kept_terms]
         need = max(0, daily_top - len(reviewed))
-        for cand in extras[:need]:
+        for cand in tail[:need]:
             cand["is_fallback"] = 1
-        rows = reviewed + extras[:need]
+        rows = reviewed + tail[:need]
         if raw_count and not rows:
             log.warning("DeepSeek 复核后没有保留任何候选词")
     if len(rows) > daily_top:

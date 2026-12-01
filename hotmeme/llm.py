@@ -24,6 +24,11 @@ SYSTEM_PROMPT = """你是一名中文网络热梗编辑，负责给“热词雷�
 - 即使只在一条标题里出现，只要不是旧词/长期通用词，就保留；
 - 不确定是否新词时，倾向保留，交给人工审核。
 
+语义判断（重要）：
+- 如果候选词在标题语境里表达的是本意/字面义，而不是新义/梗义，必须 keep=false，并标记 literal=true；
+- 例如“定档”指电影定档、“A股/跌停”指股市、“幕后”指幕后人员，都属于本意用法；
+- 只有被当作新词、新说法、梗、隐喻使用时才保留。
+
 必须排除：
 - 明确的老词、长期通用的普通名词/动词/形容词（如“短剧”“考编”“主播”“评论区”“幕后”）；
 - 新闻事件词、时政/社会新闻主体；
@@ -37,8 +42,8 @@ SYSTEM_PROMPT = """你是一名中文网络热梗编辑，负责给“热词雷�
 - 例如 “city不city” 不应被拆成 “city” + “不city”。
 
 只输出 JSON 数组，不要 Markdown、不要解释。数组元素格式：
-{"term": "原候选词", "keep": true, "type": "热梗", "confidence": 0.92, "corrected": null, "reason": "不超过20字"}
-{"term": "普通词", "keep": false, "type": "普通词", "confidence": 0.9, "corrected": null, "reason": "普通名词"}
+{"term": "原候选词", "keep": true, "type": "热梗", "confidence": 0.92, "corrected": null, "literal": false, "reason": "不超过20字"}
+{"term": "普通词", "keep": false, "type": "普通词", "confidence": 0.9, "corrected": null, "literal": true, "reason": "本意用法"}
 
 硬性要求：
 - confidence 必须是 0.6 到 1.0 之间的数字，不要填 0；
@@ -314,6 +319,13 @@ def review_candidates(
         keep = info.get("keep")
         if isinstance(keep, str):
             keep = keep.strip().lower() in ("true", "1", "yes", "y", "是")
+        literal = info.get("literal")
+        if isinstance(literal, str):
+            literal = literal.strip().lower() in ("true", "1", "yes", "y", "是")
+        sense = str(info.get("sense") or "")
+        if literal or "本意" in sense or "字面" in sense:
+            log.info("LLM 判定语境为本意/字面义，丢弃：%s（%s）", term, info.get("reason", ""))
+            continue
         if not keep:
             log.info("LLM 判定不是新词/热梗，丢弃：%s（%s）", term, info.get("reason", ""))
             continue

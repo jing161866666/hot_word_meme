@@ -65,6 +65,14 @@ DEFAULTS: dict[str, Any] = {
         "baseline_weeks": 4,
         "max_term_len": 12,
         "extra_stopwords": [],
+        "weights": {
+            "freq": 0.28,
+            "platform": 0.18,
+            "novelty": 0.25,
+            "burst": 0.08,
+            "meme": 0.13,
+            "oov": 0.08,
+        },
     },
     "examples": {
         "per_meme_min": 10,

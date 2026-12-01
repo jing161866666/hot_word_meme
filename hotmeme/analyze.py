@@ -314,6 +314,8 @@ def build_candidates(store: Store, week: str, cfg: Config, day: str | None = Non
         cand["burst"] = min(5.0, rate_now / (rate_base + 0.05))
         if not baseline_titles:
             cand["burst"] = 2.0
+            # 冷启动没有历史基线时，用“词典未登录”区分新词与已知词，避免所有词新词度都=1
+            cand["novelty"] = 1.0 if cand.get("oov", 0) > 0 else 0.35
 
         ctx = news_hits = meme_hits = 0
         for ctitle, has_news, has_meme in title_flags:
@@ -335,13 +337,14 @@ def build_candidates(store: Store, week: str, cfg: Config, day: str | None = Non
         cand["marker"] = meme_score(cand["term"])
         cand["meme"] = max(cand["marker"], 1.0 if cand["meme_ratio"] >= 0.34 else 0.0)
         cand["cohesion"] = round(min(1.0, cand["pmi"] / 8.0) if cand["pmi"] else 0.0, 3)
+        w = cfg.get("analysis.weights", {}) or {}
         score = (
-            0.33 * freq_norm
-            + 0.20 * plat_norm
-            + 0.16 * cand["novelty"]
-            + 0.10 * burst_norm
-            + 0.13 * cand["meme"]
-            + 0.08 * cand["oov"]
+            float(w.get("freq", 0.28)) * freq_norm
+            + float(w.get("platform", 0.18)) * plat_norm
+            + float(w.get("novelty", 0.25)) * cand["novelty"]
+            + float(w.get("burst", 0.08)) * burst_norm
+            + float(w.get("meme", 0.13)) * cand["meme"]
+            + float(w.get("oov", 0.08)) * cand["oov"]
         )
         if cand["news_ratio"] >= 0.6:
             score *= 0.6

@@ -168,15 +168,21 @@ def _overview(
     ws.row_dimensions[note_row].height = 62
 
 
-def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str] | None = None) -> None:
+def _candidates_sheet(
+    ws: Worksheet,
+    rows: list[Any],
+    context_map: dict[str, str] | None = None,
+    novelty_weight: float = 0.25,
+) -> None:
     context_map = context_map or {}
     headers = ["抓取时间", "排名", "热梗", "综合得分", "出现次数", "覆盖内容", "平台数", "覆盖平台",
-               "新词度", "热度增幅", "凝聚度", "用例数", "类型", "示例标题", "抓取上下文"]
+               "新词度", "新词度加权分", "热度增幅", "凝聚度", "用例数", "类型", "示例标题", "抓取上下文"]
     _write_header(ws, 1, headers)
     for idx, row in enumerate(rows, start=1):
         platforms = "、".join(PLATFORM_NAMES.get(p, p) for p in _decode_list(row["platforms"]))
         titles = _decode_list(row["sample_titles"])
         snapshot = str(row["snapshot_at"] or "")[:16] if "snapshot_at" in row.keys() else ""
+        novelty = float(row["novelty"] or 0)
         values = [
             snapshot,
             idx,
@@ -186,7 +192,8 @@ def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str
             int(row["doc_freq"] or 0),
             int(row["platform_count"] or 0),
             platforms,
-            round(float(row["novelty"] or 0), 2),
+            round(novelty, 2),
+            round(novelty * novelty_weight, 4),
             round(float(row["burst"] or 0), 2),
             round(float(row["cohesion"] or 0), 2),
             int(row["example_count"] or 0),
@@ -196,15 +203,15 @@ def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str
         ]
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=idx + 1, column=col, value=value)
-            cell.alignment = LEFT if col in (8, 14, 15) else CENTER
+            cell.alignment = LEFT if col in (8, 15, 16) else CENTER
     _style_body(ws, 2, len(rows) + 1, len(headers))
     for r in range(2, len(rows) + 2):
         ws.cell(row=r, column=3).font = Font(name="微软雅黑", size=10, bold=True)
         ws.row_dimensions[r].height = 36
-    _fit_columns(ws, [16, 6, 20, 11, 10, 10, 9, 14, 9, 10, 9, 9, 12, 38, 52])
+    _fit_columns(ws, [16, 6, 20, 11, 10, 10, 9, 14, 9, 12, 10, 9, 9, 12, 38, 52])
     ws.freeze_panes = "D2"
     if rows:
-        ws.auto_filter.ref = f"A1:O{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:P{len(rows) + 1}"
         ws.conditional_formatting.add(
             f"D2:D{len(rows) + 1}",
             ColorScaleRule(start_type="min", start_color="FFF2CC", mid_type="percentile", mid_value=50,
@@ -460,7 +467,12 @@ def build_report(
     ws0.title = "概览"
     _overview(ws0, week, candidates, examples, item_count, title, mode=mode)
 
-    _candidates_sheet(wb.create_sheet("候选热梗"), candidates, context_map)
+    _candidates_sheet(
+        wb.create_sheet("候选热梗"),
+        candidates,
+        context_map,
+        novelty_weight=float(cfg.get("analysis.weights.novelty", 0.25)),
+    )
     _contexts_sheet(wb.create_sheet("词条上下文"), context_rows)
     _examples_sheet(wb.create_sheet("热梗用例"), examples)
     _new_terms_sheet(wb.create_sheet("每日新词"), store.new_terms_with_context(start, end))
