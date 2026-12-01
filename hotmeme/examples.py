@@ -201,9 +201,9 @@ class ExampleCollector:
             )
 
     # ---------- 对外入口 ----------
-    def collect(self, term: str) -> list[dict[str, Any]]:
-        min_n = int(self.cfg.get("examples.per_meme_min", 20))
-        max_n = int(self.cfg.get("examples.per_meme_max", 30))
+    def collect(self, term: str, min_n: int | None = None, max_n: int | None = None) -> list[dict[str, Any]]:
+        min_n = int(min_n if min_n is not None else self.cfg.get("examples.per_meme_min", 10))
+        max_n = int(max_n if max_n is not None else self.cfg.get("examples.per_meme_max", 20))
         bing_pages = int(self.cfg.get("examples.bing_pages", 2))
         bili_pages = int(self.cfg.get("examples.bilibili_pages", 1))
 

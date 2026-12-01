@@ -123,11 +123,11 @@ def _overview(
 
     ws.merge_cells("A3:H3")
     if mode == "daily":
-        note = "本周进行中：每天 08:00 采集后自动刷新候选热词；每周一 08:20 补齐 20–30 条用例并生成周度汇总。"
+        note = "本周进行中：每天 08:00 采集后刷新候选热词，每个候选补 5 条用例并用 HanLP 标注情感；每周一 08:20 汇总为 10–20 条用例。"
     elif mode == "review":
-        note = "审核预览：用 LLM 重跑分词与候选筛选，未覆盖正式周报；确认后再生成正式表。"
+        note = "审核预览：重跑分词与候选筛选，未覆盖正式周报；确认后再生成正式表。"
     else:
-        note = "本表为周度汇总，候选热梗与用例已补齐。"
+        note = "本表为周度汇总，每条候选热梗 10–20 条用例，情感极性由 HanLP 标注。"
     ws["A3"] = note
     ws["A3"].font = SUBTITLE_FONT
     ws["A3"].alignment = Alignment(horizontal="left", vertical="center")
@@ -242,8 +242,19 @@ def _contexts_sheet(ws: Worksheet, rows: list[dict[str, Any]]) -> None:
         ws.auto_filter.ref = f"A1:G{len(rows) + 1}"
 
 
+def _sentiment_label(value: Any) -> str:
+    if value is None:
+        return ""
+    score = float(value)
+    if score > 0.2:
+        return f"正面 {score:+.2f}"
+    if score < -0.2:
+        return f"负面 {score:+.2f}"
+    return f"中性 {score:+.2f}"
+
+
 def _examples_sheet(ws: Worksheet, rows: list[Any]) -> None:
-    headers = ["序号", "热梗", "来源", "标题", "摘要", "链接", "作者", "时间"]
+    headers = ["序号", "热梗", "来源", "标题", "摘要", "情感", "链接", "作者", "时间"]
     _write_header(ws, 1, headers)
     for idx, row in enumerate(rows, start=1):
         values = [
@@ -252,27 +263,59 @@ def _examples_sheet(ws: Worksheet, rows: list[Any]) -> None:
             row["source"],
             row["title"],
             row["snippet"],
+            _sentiment_label(row["sentiment"] if "sentiment" in row.keys() else None),
             row["url"],
             row["author"],
             row["published_at"],
         ]
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=idx + 1, column=col, value=value)
-            cell.alignment = CENTER if col == 1 else LEFT
-        link_cell = ws.cell(row=idx + 1, column=6)
+            cell.alignment = CENTER if col in (1, 6) else LEFT
+        link_cell = ws.cell(row=idx + 1, column=7)
         if row["url"]:
             link_cell.hyperlink = row["url"]
             link_cell.font = LINK_FONT
         ws.row_dimensions[idx + 1].height = 44
     _style_body(ws, 2, len(rows) + 1, len(headers))
     for r in range(2, len(rows) + 2):
+        cell = ws.cell(row=r, column=7)
+        if cell.hyperlink:
+            cell.font = LINK_FONT
+    _fit_columns(ws, [6, 16, 8, 34, 48, 12, 44, 14, 16])
+    ws.freeze_panes = "C2"
+    if rows:
+        ws.auto_filter.ref = f"A1:I{len(rows) + 1}"
+
+
+def _new_terms_sheet(ws: Worksheet, rows: list[Any]) -> None:
+    headers = ["序号", "日期", "平台", "新词/热词", "抓取语境", "链接"]
+    _write_header(ws, 1, headers)
+    for idx, row in enumerate(rows, start=1):
+        values = [
+            idx,
+            row["run_date"],
+            PLATFORM_NAMES.get(row["platform"], row["platform"]),
+            row["term"],
+            row["title"],
+            row["url"],
+        ]
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=idx + 1, column=col, value=value)
+            cell.alignment = CENTER if col in (1, 2, 3) else LEFT
+        link_cell = ws.cell(row=idx + 1, column=6)
+        if row["url"]:
+            link_cell.hyperlink = row["url"]
+            link_cell.font = LINK_FONT
+        ws.row_dimensions[idx + 1].height = 34
+    _style_body(ws, 2, len(rows) + 1, len(headers))
+    for r in range(2, len(rows) + 2):
         cell = ws.cell(row=r, column=6)
         if cell.hyperlink:
             cell.font = LINK_FONT
-    _fit_columns(ws, [6, 16, 8, 34, 52, 44, 14, 16])
-    ws.freeze_panes = "C2"
+    _fit_columns(ws, [6, 12, 8, 20, 60, 42])
+    ws.freeze_panes = "D2"
     if rows:
-        ws.auto_filter.ref = f"A1:H{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:F{len(rows) + 1}"
 
 
 def _daily_sheet(ws: Worksheet, rows: list[Any]) -> None:
@@ -388,11 +431,12 @@ def build_report(
     _candidates_sheet(wb.create_sheet("候选热梗"), candidates, context_map)
     _contexts_sheet(wb.create_sheet("词条上下文"), context_rows)
     _examples_sheet(wb.create_sheet("热梗用例"), examples)
+    _new_terms_sheet(wb.create_sheet("每日新词"), store.new_terms_with_context(start, end))
     _daily_sheet(wb.create_sheet("每日热词"), daily)
     _log_sheet(wb.create_sheet("抓取日志"), fetch_rows)
 
     ws0.sheet_properties.tabColor = "1F4E79"
-    for name in ("候选热梗", "词条上下文", "热梗用例", "每日热词"):
+    for name in ("候选热梗", "词条上下文", "热梗用例", "每日新词", "每日热词"):
         wb[name].sheet_properties.tabColor = "2E75B6"
 
     if output_path is None:

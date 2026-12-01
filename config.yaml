@@ -50,11 +50,19 @@ cookies:
   weibo: ""
   xiaohongshu: ""
 
-# 可选：让大模型复核候选词（分词纠错 + 判断是否为新词/热梗，不通过则不写入候选表）
-# 打开前先填 Key，或用环境变量 DASHSCOPE_API_KEY（可写在项目根目录的 .env）
-llm:
+# 分词 / 情感：HanLP Cloud（默认启用）
+hanlp:
   enabled: true
-  mode: "segment"                        # segment=LLM 分词并只丢旧词（推荐）；review=只复核 jieba 候选
+  base_url: "https://www.hanlp.com/hanlp/v21/redirect"
+  auth: ""                               # 不要填在这里，用 .env 的 HANLP_AUTH
+  auth_env: "HANLP_AUTH"
+  timeout: 60
+  batch_size: 50                         # 每批标题/用例数
+
+# 可选：LLM 复核（改由 HanLP 分词后默认关闭，保留给需要时切换）
+llm:
+  enabled: false
+  mode: "segment"                        # segment=LLM 分词并只丢旧词；review=只复核 jieba 候选
   base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"   # 千问/百炼 OpenAI 兼容接口
   model: "qwen4-max"                                             # 支持 qwen4-max / qwen-max / qwen-plus
   api_key: ""                            # 不要填在这里，用 .env / 环境变量
@@ -76,8 +84,10 @@ analysis:
   extra_stopwords: []    # 自定义停用词
 
 examples:
-  per_meme_min: 20       # 每条热梗至少检索多少条用例
-  per_meme_max: 30       # 最多保留多少条
+  per_meme_min: 10       # 候选热梗每条最少用例
+  per_meme_max: 20       # 候选热梗每条最多用例
+  daily_min: 5           # 每日热词每个词最少用例
+  daily_max: 5           # 每日热词每个词最多用例
   bing_pages: 2          # 必应抓几页（每页 10 条）
   bilibili_pages: 2      # B 站搜索抓几页（每页 20 条）
   enable_weibo: true     # 有 cookie 时是否用微博搜索补量

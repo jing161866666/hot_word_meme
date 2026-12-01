@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS examples (
     url TEXT,
     author TEXT,
     published_at TEXT,
+    sentiment REAL,
     fetched_at TEXT,
     UNIQUE (week, term, url)
 );
@@ -120,6 +121,9 @@ class Store:
         cols = {row[1] for row in self.conn.execute("PRAGMA table_info(candidates)").fetchall()}
         if "is_fallback" not in cols:
             self.conn.execute("ALTER TABLE candidates ADD COLUMN is_fallback INTEGER DEFAULT 0")
+        example_cols = {row[1] for row in self.conn.execute("PRAGMA table_info(examples)").fetchall()}
+        if "sentiment" not in example_cols:
+            self.conn.execute("ALTER TABLE examples ADD COLUMN sentiment REAL")
 
     def close(self) -> None:
         self.conn.close()
@@ -295,11 +299,13 @@ class Store:
         with self.transaction() as conn:
             conn.execute("DELETE FROM examples WHERE week=? AND term=?", (week, term))
             if rows:
+                for row in rows:
+                    row.setdefault("sentiment", None)
                 conn.executemany(
                     """
                     INSERT OR IGNORE INTO examples(week, term, source, title, snippet, url, author,
-                                                   published_at, fetched_at)
-                    VALUES (:week,:term,:source,:title,:snippet,:url,:author,:published_at,:fetched_at)
+                                                   published_at, sentiment, fetched_at)
+                    VALUES (:week,:term,:source,:title,:snippet,:url,:author,:published_at,:sentiment,:fetched_at)
                     """,
                     rows,
                 )
@@ -355,6 +361,21 @@ class Store:
     def llm_term_count(self, run_date: str) -> int:
         row = self.conn.execute("SELECT COUNT(*) FROM llm_terms WHERE run_date=?", (run_date,)).fetchone()
         return int(row[0])
+
+    def new_terms_with_context(self, start: str, end: str) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                """
+                SELECT t.term, t.platform, t.run_date, i.title, i.url
+                FROM llm_terms t
+                LEFT JOIN items i
+                  ON i.platform = t.platform AND i.item_id = t.item_id AND i.run_date = t.run_date
+                WHERE t.run_date >= ? AND t.run_date < ?
+                ORDER BY t.run_date DESC, t.term
+                """,
+                (start, end),
+            )
+        )
 
     def summary(self) -> dict[str, int]:
         def one(sql: str) -> int:

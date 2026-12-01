@@ -90,12 +90,13 @@ class ReportTest(unittest.TestCase):
         path = build_report(self.store, "2026-W48", self.cfg)
         self.assertTrue(path.exists())
         wb = load_workbook(path)
-        self.assertEqual(wb.sheetnames, ["概览", "候选热梗", "词条上下文", "热梗用例", "每日热词", "抓取日志"])
+        self.assertEqual(wb.sheetnames, ["概览", "候选热梗", "词条上下文", "热梗用例", "每日新词", "每日热词", "抓取日志"])
         self.assertEqual(wb["候选热梗"]["B2"].value, "city不city")
         self.assertIn("city不city", str(wb["候选热梗"]["N2"].value))
         self.assertIn("今天你city不city", str(wb["词条上下文"]["E2"].value))
         self.assertEqual(wb["热梗用例"]["B2"].value, "city不city")
-        self.assertEqual(wb["热梗用例"]["F2"].hyperlink.target, "https://www.bilibili.com/video/BV1xx")
+        self.assertIsNone(wb["热梗用例"]["F2"].value)
+        self.assertEqual(wb["热梗用例"]["G2"].hyperlink.target, "https://www.bilibili.com/video/BV1xx")
 
 
 if __name__ == "__main__":

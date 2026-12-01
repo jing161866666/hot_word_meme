@@ -7,6 +7,7 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from .config import Config
+from .old_words import is_old_word
 from .store import Store, dump_json
 from .text import (
     MEME_CUES,
@@ -67,12 +68,35 @@ def build_daily_terms(store: Store, run_date: str, cfg: Config) -> list[dict[str
     day = date.fromisoformat(run_date)
     next_day = day + timedelta(days=1)
     items = store.items_between(run_date, next_day.isoformat())
+    term_rows = store.llm_terms_between(run_date, next_day.isoformat())
 
     by_platform: dict[str, list[Any]] = defaultdict(list)
     for item in items:
         by_platform[item["platform"]].append(item)
 
     rows: list[dict[str, Any]] = []
+    if term_rows:
+        # 有 HanLP/LLM 词表时，每日热词以词表为准
+        per_platform: dict[str, Counter[str]] = defaultdict(Counter)
+        per_doc: dict[str, Counter[str]] = defaultdict(Counter)
+        for row in term_rows:
+            per_platform[row["platform"]][row["term"]] += 1
+            per_doc[row["platform"]][row["term"]] += 1
+        for platform, counts in per_platform.items():
+            for term, freq in counts.most_common(300):
+                rows.append(
+                    {
+                        "run_date": run_date,
+                        "platform": platform,
+                        "term": term,
+                        "freq": int(freq),
+                        "doc_freq": int(per_doc[platform][term]),
+                        "weight": float(freq),
+                    }
+                )
+        store.replace_daily_terms(run_date, rows)
+        return rows
+
     for platform, plist in by_platform.items():
         counts: Counter[str] = Counter()
         doc_freq: Counter[str] = Counter()
@@ -197,12 +221,11 @@ def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any
             if stats[shorter].get("source") == "token" and stats[term]["freq"] >= 0.4 * stats[shorter]["freq"]:
                 stats.pop(shorter, None)
 
-    # 如果启用了 LLM 分词，以 LLM 结果为准，不再使用 jieba 的候选
-    llm_rows = (
-        store.llm_terms_between(start, end)
-        if str(cfg.get("llm.mode", "segment")) == "segment"
-        else []
+    # 优先使用 HanLP（或 LLM）的分词结果；没有时回退到 jieba
+    use_term_rows = bool(cfg.get("hanlp.enabled")) or (
+        cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "segment"
     )
+    llm_rows = store.llm_terms_between(start, end) if use_term_rows else []
     if llm_rows:
         item_titles = {(it["platform"], it["item_id"]): (it["title"] or "") for it in items}
         stats = {}
@@ -240,6 +263,8 @@ def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any
             and s["doc_freq"] >= min_doc
             and len(s["platforms"]) >= min_platforms
             and len(s["term"]) >= 2
+            and not is_old_word(s["term"])
+            and not is_name_like(s["term"])
         ]
         if llm_rows
         else [

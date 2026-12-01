@@ -29,6 +29,14 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "cookies": {"weibo": "", "xiaohongshu": ""},
+    "hanlp": {
+        "enabled": True,
+        "base_url": "https://www.hanlp.com/hanlp/v21/redirect",
+        "auth": "",
+        "auth_env": "HANLP_AUTH",
+        "timeout": 60,
+        "batch_size": 50,
+    },
     "llm": {
         "enabled": True,
         "mode": "segment",
@@ -53,8 +61,10 @@ DEFAULTS: dict[str, Any] = {
         "extra_stopwords": [],
     },
     "examples": {
-        "per_meme_min": 20,
-        "per_meme_max": 30,
+        "per_meme_min": 10,
+        "per_meme_max": 20,
+        "daily_min": 5,
+        "daily_max": 5,
         "bing_pages": 2,
         "bilibili_pages": 2,
         "enable_weibo": True,
