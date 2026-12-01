@@ -128,8 +128,12 @@ def build_daily_terms(store: Store, run_date: str, cfg: Config) -> list[dict[str
 
 
 # ---------------- 周度候选热梗 ----------------
-def build_candidates(store: Store, week: str, cfg: Config) -> list[dict[str, Any]]:
-    start_d, end_d = parse_week(week)
+def build_candidates(store: Store, week: str, cfg: Config, day: str | None = None) -> list[dict[str, Any]]:
+    if day:
+        start_d = date.fromisoformat(day)
+        end_d = start_d + timedelta(days=1)
+    else:
+        start_d, end_d = parse_week(week)
     start, end = start_d.isoformat(), end_d.isoformat()
     items = store.items_between(start, end)
     if not items:

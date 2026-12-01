@@ -1,11 +1,11 @@
-﻿# 注册 Windows 计划任务：每天 08:00 采集，每周一 08:20 生成周报
+﻿# 注册 Windows 计划任务：每天 08:00 / 13:00 / 19:00 采集，每周一 08:20 生成周报
 # 用法（普通 PowerShell 即可，不需要管理员）：
 #   powershell -ExecutionPolicy Bypass -File .\scripts\install_tasks.ps1
 # 可选参数：
-#   -DailyTime "08:00" -WeeklyDay Monday -WeeklyTime "08:20" -RunNow
+#   -DailyTimes "08:00,13:00,19:00" -WeeklyDay Monday -WeeklyTime "08:20" -RunNow
 
 param(
-    [string]$DailyTime = "08:00",
+    [string]$DailyTimes = "08:00,13:00,19:00",
     [string]$WeeklyDay = "Monday",
     [string]$WeeklyTime = "08:20",
     [switch]$RunNow
@@ -26,7 +26,10 @@ $actionWeekly = New-ScheduledTaskAction `
     -Argument "-m hotmeme weekly" `
     -WorkingDirectory $root
 
-$triggerDaily = New-ScheduledTaskTrigger -Daily -At $DailyTime
+$dailyTriggers = @()
+foreach ($t in $DailyTimes.Split(",")) {
+    $dailyTriggers += New-ScheduledTaskTrigger -Daily -At $t.Trim()
+}
 $triggerWeekly = New-ScheduledTaskTrigger -Weekly -DaysOfWeek $WeeklyDay -At $WeeklyTime
 
 $settings = New-ScheduledTaskSettingsSet `
@@ -37,8 +40,8 @@ $settings = New-ScheduledTaskSettingsSet `
     -MultipleInstances IgnoreNew
 
 Register-ScheduledTask -TaskName "HotMeme-Daily" `
-    -Action $actionDaily -Trigger $triggerDaily -Settings $settings -Force `
-    -Description "热梗雷达：每天 $DailyTime 采集并刷新当周候选热词表" | Out-Null
+    -Action $actionDaily -Trigger $dailyTriggers -Settings $settings -Force `
+    -Description "热梗雷达：每天 $DailyTimes 采集并追加候选热词表" | Out-Null
 
 Register-ScheduledTask -TaskName "HotMeme-Weekly" `
     -Action $actionWeekly -Trigger $triggerWeekly -Settings $settings -Force `
@@ -49,5 +52,5 @@ Get-ScheduledTask -TaskName "HotMeme-*" | Select-Object TaskName, State | Format
 
 if ($RunNow) {
     Start-ScheduledTask -TaskName "HotMeme-Daily"
-    Write-Host "已立即触发一次每日采集，日志见 $root\logs\task_daily.log"
+    Write-Host "已立即触发一次每日采集，日志见 $root\logs\hotmeme.log"
 }

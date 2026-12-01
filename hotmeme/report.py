@@ -170,13 +170,15 @@ def _overview(
 
 def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str] | None = None) -> None:
     context_map = context_map or {}
-    headers = ["排名", "热梗", "综合得分", "出现次数", "覆盖内容", "平台数", "覆盖平台",
+    headers = ["抓取时间", "排名", "热梗", "综合得分", "出现次数", "覆盖内容", "平台数", "覆盖平台",
                "新词度", "热度增幅", "凝聚度", "用例数", "类型", "示例标题", "抓取上下文"]
     _write_header(ws, 1, headers)
     for idx, row in enumerate(rows, start=1):
         platforms = "、".join(PLATFORM_NAMES.get(p, p) for p in _decode_list(row["platforms"]))
         titles = _decode_list(row["sample_titles"])
+        snapshot = str(row["snapshot_at"] or "")[:16] if "snapshot_at" in row.keys() else ""
         values = [
+            snapshot,
             idx,
             row["term"],
             round(float(row["score"] or 0), 4),
@@ -194,20 +196,48 @@ def _candidates_sheet(ws: Worksheet, rows: list[Any], context_map: dict[str, str
         ]
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=idx + 1, column=col, value=value)
-            cell.alignment = LEFT if col in (7, 13, 14) else CENTER
+            cell.alignment = LEFT if col in (8, 14, 15) else CENTER
     _style_body(ws, 2, len(rows) + 1, len(headers))
     for r in range(2, len(rows) + 2):
-        ws.cell(row=r, column=2).font = Font(name="微软雅黑", size=10, bold=True)
+        ws.cell(row=r, column=3).font = Font(name="微软雅黑", size=10, bold=True)
         ws.row_dimensions[r].height = 36
-    _fit_columns(ws, [6, 20, 11, 10, 10, 9, 14, 9, 10, 9, 9, 12, 38, 52])
-    ws.freeze_panes = "C2"
+    _fit_columns(ws, [16, 6, 20, 11, 10, 10, 9, 14, 9, 10, 9, 9, 12, 38, 52])
+    ws.freeze_panes = "D2"
     if rows:
-        ws.auto_filter.ref = f"A1:N{len(rows) + 1}"
+        ws.auto_filter.ref = f"A1:O{len(rows) + 1}"
         ws.conditional_formatting.add(
-            f"C2:C{len(rows) + 1}",
+            f"D2:D{len(rows) + 1}",
             ColorScaleRule(start_type="min", start_color="FFF2CC", mid_type="percentile", mid_value=50,
                            mid_color="FFD966", end_type="max", end_color="F4B183"),
         )
+
+
+def _history_sheet(ws: Worksheet, rows: list[Any]) -> None:
+    headers = ["日期", "热梗", "综合得分", "词频", "覆盖内容", "平台数", "覆盖平台", "示例标题"]
+    _write_header(ws, 1, headers)
+    for idx, row in enumerate(rows, start=1):
+        platforms = "、".join(PLATFORM_NAMES.get(p, p) for p in _decode_list(row["platforms"]))
+        titles = _decode_list(row["sample_titles"])
+        values = [
+            row["run_date"],
+            row["term"],
+            round(float(row["score"] or 0), 4),
+            int(row["freq"] or 0),
+            int(row["doc_freq"] or 0),
+            int(row["platform_count"] or 0),
+            platforms,
+            " / ".join(titles[:2]),
+        ]
+        for col, value in enumerate(values, start=1):
+            cell = ws.cell(row=idx + 1, column=col, value=value)
+            cell.alignment = LEFT if col in (7, 8) else CENTER
+    _style_body(ws, 2, len(rows) + 1, len(headers))
+    for r in range(2, len(rows) + 2):
+        ws.cell(row=r, column=2).font = Font(name="微软雅黑", size=10, bold=True)
+    _fit_columns(ws, [12, 18, 10, 8, 9, 8, 16, 52])
+    ws.freeze_panes = "C2"
+    if rows:
+        ws.auto_filter.ref = f"A1:H{len(rows) + 1}"
 
 
 def _contexts_sheet(ws: Worksheet, rows: list[dict[str, Any]]) -> None:
@@ -381,11 +411,13 @@ def build_report(
     cfg: Config,
     mode: str = "weekly",
     output_path: str | Path | None = None,
+    run_date: str | None = None,
+    candidates_override: list[Any] | None = None,
 ) -> Path:
     start_d, end_d = parse_week(week)
     start, end = start_d.isoformat(), end_d.isoformat()
 
-    candidates = store.get_candidates(week)
+    candidates = list(candidates_override) if candidates_override is not None else store.get_candidates(week)
     candidate_terms = {row["term"] for row in candidates}
     examples = [row for row in store.get_examples(week) if row["term"] in candidate_terms]
     daily = store.daily_terms_between(start, end)

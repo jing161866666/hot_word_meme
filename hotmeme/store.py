@@ -63,6 +63,45 @@ CREATE TABLE IF NOT EXISTS candidates (
     PRIMARY KEY (week, term)
 );
 
+CREATE TABLE IF NOT EXISTS candidate_runs (
+    snapshot_at TEXT NOT NULL,
+    run_date TEXT NOT NULL,
+    term TEXT NOT NULL,
+    score REAL,
+    freq INTEGER,
+    doc_freq INTEGER,
+    platform_count INTEGER,
+    platforms TEXT,
+    novelty REAL,
+    burst REAL,
+    cohesion REAL,
+    sample_titles TEXT,
+    example_count INTEGER DEFAULT 0,
+    is_fallback INTEGER DEFAULT 0,
+    created_at TEXT,
+    PRIMARY KEY (snapshot_at, term)
+);
+CREATE INDEX IF NOT EXISTS idx_candidate_runs_date ON candidate_runs(run_date);
+
+CREATE TABLE IF NOT EXISTS candidate_history (
+    run_date TEXT NOT NULL,
+    term TEXT NOT NULL,
+    score REAL,
+    freq INTEGER,
+    doc_freq INTEGER,
+    platform_count INTEGER,
+    platforms TEXT,
+    novelty REAL,
+    burst REAL,
+    cohesion REAL,
+    sample_titles TEXT,
+    example_count INTEGER DEFAULT 0,
+    is_fallback INTEGER DEFAULT 0,
+    created_at TEXT,
+    PRIMARY KEY (run_date, term)
+);
+CREATE INDEX IF NOT EXISTS idx_candidate_history_date ON candidate_history(run_date);
+
 CREATE TABLE IF NOT EXISTS examples (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     week TEXT NOT NULL,
@@ -289,6 +328,79 @@ class Store:
                 "SELECT * FROM candidates WHERE week=? ORDER BY score DESC", (week,)
             )
         )
+
+    # ---------------- 追加式候选快照（永不覆盖上次） ----------------
+    def append_candidate_runs(self, rows: list[dict[str, Any]]) -> None:
+        if not rows:
+            return
+        with self.transaction() as conn:
+            conn.executemany(
+                """
+                INSERT OR IGNORE INTO candidate_runs(snapshot_at, run_date, term, score, freq, doc_freq,
+                    platform_count, platforms, novelty, burst, cohesion, sample_titles, example_count,
+                    is_fallback, created_at)
+                VALUES (:snapshot_at,:run_date,:term,:score,:freq,:doc_freq,:platform_count,:platforms,
+                        :novelty,:burst,:cohesion,:sample_titles,:example_count,:is_fallback,:created_at)
+                """,
+                rows,
+            )
+
+    def candidate_runs_between(self, start: str, end: str) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                """
+                SELECT * FROM candidate_runs
+                WHERE run_date >= ? AND run_date < ?
+                ORDER BY snapshot_at, score DESC
+                """,
+                (start, end),
+            )
+        )
+
+    def set_candidate_run_example_count(self, snapshot_at: str, term: str, count: int) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE candidate_runs SET example_count=? WHERE snapshot_at=? AND term=?",
+                (count, snapshot_at, term),
+            )
+
+    # ---------------- 每日候选快照（不覆盖历史） ----------------
+    def replace_candidate_history(self, run_date: str, rows: list[dict[str, Any]]) -> None:
+        with self.transaction() as conn:
+            conn.execute("DELETE FROM candidate_history WHERE run_date=?", (run_date,))
+            if rows:
+                conn.executemany(
+                    """
+                    INSERT INTO candidate_history(run_date, term, score, freq, doc_freq, platform_count, platforms,
+                                                  novelty, burst, cohesion, sample_titles, example_count,
+                                                  is_fallback, created_at)
+                    VALUES (:run_date,:term,:score,:freq,:doc_freq,:platform_count,:platforms,
+                            :novelty,:burst,:cohesion,:sample_titles,:example_count,:is_fallback,:created_at)
+                    """,
+                    rows,
+                )
+
+    def get_candidate_history(self, run_date: str) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                "SELECT * FROM candidate_history WHERE run_date=? ORDER BY score DESC", (run_date,)
+            )
+        )
+
+    def candidate_history_between(self, start: str, end: str) -> list[sqlite3.Row]:
+        return list(
+            self.conn.execute(
+                "SELECT * FROM candidate_history WHERE run_date >= ? AND run_date < ? ORDER BY run_date DESC, score DESC",
+                (start, end),
+            )
+        )
+
+    def set_candidate_history_example_count(self, run_date: str, term: str, count: int) -> None:
+        with self.transaction() as conn:
+            conn.execute(
+                "UPDATE candidate_history SET example_count=? WHERE run_date=? AND term=?",
+                (count, run_date, term),
+            )
 
     def set_example_count(self, week: str, term: str, count: int) -> None:
         with self.transaction() as conn:

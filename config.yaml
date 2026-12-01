@@ -9,7 +9,8 @@ timezone: "Asia/Shanghai"
 # 定时：每天 08:00 采集；每周一 08:20 汇总上一周（可在 CLI 里手动跑）
 schedule:
   daily: "08:00"
-  weekly_day: "mon"      # mon/tue/wed/thu/fri/sat/sun
+  daily_times: ["08:00", "13:00", "19:00"]   # 每天抓三次，每次保留快照
+  weekly_day: "mon"
   weekly: "08:20"
 
 collect:
@@ -75,7 +76,8 @@ llm:
   on_error: "keep"                       # 接口失败时：keep=保留原候选（不中断自动化）
 
 analysis:
-  top_candidates: 12     # 每周输出多少个候选热梗
+  top_candidates: 12     # 周度汇总输出多少个候选
+  daily_top_candidates: 20  # 每天至少保留多少个候选（不足时用高分词补足）
   min_freq: 1            # 词最少出现次数（冷启动建议 1；连续采集 2 周后可调到 2-3）
   min_doc_freq: 1        # 词最少出现在几条内容里（冷启动建议 1，稳定后调到 2）
   min_platforms: 1       # 至少覆盖几个平台

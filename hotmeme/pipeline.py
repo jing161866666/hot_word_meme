@@ -34,33 +34,41 @@ def run_daily_report(
     run_date: str | None = None,
     mode: str = "daily",
     with_examples: bool = False,
+    out_path: str | None = None,
 ) -> dict:
     """采集后刷新“本周”候选；with_examples=True 时给每个词补 5 条用例和情感极性。"""
     tz = ZoneInfo(cfg.get("timezone", "Asia/Shanghai"))
     day = date.fromisoformat(run_date) if run_date else datetime.now(tz).date()
     week = week_label(day)
-    rows = build_candidates(store, week, cfg)
+    daily_top = int(cfg.get("analysis.daily_top_candidates", 20))
+    cfg.set("analysis.top_candidates", max(40, daily_top))
+    rows = build_candidates(store, week, cfg, day=day.isoformat())
     raw_count = len(rows)
     if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "review":
-        rows = review_candidates(cfg, rows)
+        reviewed = review_candidates(cfg, rows)
+        kept_terms = {r["term"] for r in reviewed}
+        # “每天至少 20 条”：复核删太多时，用未通过的高分词补足（标记 fallback）
+        extras = [r for r in rows if r["term"] not in kept_terms]
+        need = max(0, daily_top - len(reviewed))
+        for cand in extras[:need]:
+            cand["is_fallback"] = 1
+        rows = reviewed + extras[:need]
         if raw_count and not rows:
-            log.warning("LLM 复核后没有保留任何候选词，本周候选表将为空")
-    if rows:
-        store.replace_candidates(week, rows)
-        store.delete_examples_except(week, [r["term"] for r in rows])
-        for cand in store.get_candidates(week):
-            existing = len(store.get_examples(week, cand["term"]))
-            if existing:
-                store.set_example_count(week, cand["term"], existing)
-    elif raw_count:
-        store.replace_candidates(week, [])
-        store.delete_examples_except(week, [])
+            log.warning("DeepSeek 复核后没有保留任何候选词")
+    if len(rows) > daily_top:
+        rows = rows[:daily_top]
+    # 按天写入历史快照，不覆盖前一天
+    snapshot_at = datetime.now(tz).isoformat(timespec="microseconds")
+    for row in rows:
+        row["snapshot_at"] = snapshot_at
+        row["run_date"] = day.isoformat()
+    store.append_candidate_runs(rows)
 
     if with_examples:
         collector = ExampleCollector(cfg)
         min_n = int(cfg.get("examples.daily_min", 5))
         max_n = int(cfg.get("examples.daily_max", 5))
-        for cand in store.get_candidates(week):
+        for cand in rows:
             term = cand["term"]
             items = collector.collect(term, min_n=min_n, max_n=max_n)
             items = annotate_sentiment(cfg, items)
@@ -81,12 +89,16 @@ def run_daily_report(
                 for e in items
             ]
             store.replace_examples(week, term, example_rows)
-            store.set_example_count(week, term, len(example_rows))
+            store.set_candidate_run_example_count(snapshot_at, term, len(example_rows))
             log.info("  每日用例 %s -> %s 条", term, len(example_rows))
 
-    path = build_report(store, week, cfg, mode=mode)
-    log.info("本周候选已刷新：%s（%s 个候选）-> %s", week, len(store.get_candidates(week)), path)
-    return {"week": week, "path": str(path), "candidates": len(store.get_candidates(week))}
+    start_d, end_d = week_bounds(day)
+    all_rows = store.candidate_runs_between(start_d.isoformat(), end_d.isoformat()) or rows
+    path = build_report(store, week, cfg, mode=mode, run_date=day.isoformat(),
+                        candidates_override=all_rows, output_path=out_path)
+    log.info("每日候选取样已追加：%s %s（本次 %s 条，累计 %s 条）-> %s",
+             day, snapshot_at, len(rows), len(all_rows), path)
+    return {"week": week, "path": str(path), "candidates": len(all_rows), "snapshot_at": snapshot_at}
 
 
 def run_daily(cfg: Config, store: Store, platforms: list[str] | None = None, run_date: str | None = None) -> dict:
@@ -233,7 +245,16 @@ def run_weekly(
             total_examples += len(rows_ex)
             log.info("  -> %s 条", len(rows_ex))
 
-    path = build_report(store, label, cfg)
+    # 周度汇总也作为一块追加到候选历史，不覆盖每日快照
+    week_end = end_d - timedelta(days=1)
+    weekly_snapshot = week_end.isoformat() + "T23:59:59"
+    for row in rows:
+        row["snapshot_at"] = weekly_snapshot
+        row["run_date"] = week_end.isoformat()
+    store.append_candidate_runs(rows)
+
+    history = store.candidate_runs_between(start_d.isoformat(), end_d.isoformat())
+    path = build_report(store, label, cfg, candidates_override=history or rows)
     count_examples = len(store.get_examples(label))
     log.info("周报已生成：%s（用例 %s 条）", path, count_examples)
     return {

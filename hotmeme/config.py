@@ -9,7 +9,12 @@ import yaml
 
 DEFAULTS: dict[str, Any] = {
     "timezone": "Asia/Shanghai",
-    "schedule": {"daily": "08:00", "weekly_day": "mon", "weekly": "08:20"},
+    "schedule": {
+        "daily": "08:00",
+        "daily_times": ["08:00", "13:00", "19:00"],
+        "weekly_day": "mon",
+        "weekly": "08:20",
+    },
     "collect": {
         "timeout": 20,
         "retries": 3,
@@ -53,6 +58,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "analysis": {
         "top_candidates": 12,
+        "daily_top_candidates": 20,
         "min_freq": 1,
         "min_doc_freq": 1,
         "min_platforms": 1,
@@ -71,7 +77,12 @@ DEFAULTS: dict[str, Any] = {
         "request_delay": 1.5,
     },
     "paths": {"db": "data/hotmeme.db", "export_dir": "exports", "log_dir": "logs"},
-    "report": {"title": "全网新词与热梗周报", "top_titles_in_summary": 3},
+    "report": {
+        "title": "全网新词与热梗周报",
+        "top_titles_in_summary": 3,
+        "keep_snapshots": True,
+        "snapshot_dir": "exports/snapshots",
+    },
 }
 
 
