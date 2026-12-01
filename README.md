@@ -100,10 +100,12 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install_tasks.ps1
 
 会注册两个任务：
 
-- `HotMeme-Daily`：每天 08:00 执行 `python -m hotmeme daily`（采集 + 刷新当周候选表）
-- `HotMeme-Weekly`：每周一 08:20 执行 `python -m hotmeme weekly`（汇总上一周 + 补齐用例）
+- `HotMeme-Daily`：每天 08:00 执行 `pythonw -m hotmeme daily`（采集 + 刷新当周候选表）
+- `HotMeme-Weekly`：每周一 08:20 执行 `pythonw -m hotmeme weekly`（汇总上一周 + 补齐用例）
 
-任务开启了 **错过时间后尽快补跑**（`StartWhenAvailable`），并隐藏窗口运行。日志：`logs\task_daily.log`、`logs\task_weekly.log`。
+任务使用 **pythonw 无控制台运行**，避免电脑睡眠唤醒时被系统以 Ctrl+C 终止；开启了 **错过时间后尽快补跑**（`StartWhenAvailable`）。日志统一在 `logs\hotmeme.log`（UTF-8）。
+
+> 如果 08:00 电脑在睡眠，任务会在唤醒后补跑。`scripts\run_daily.ps1` 保留给手动运行。
 
 > 计划任务使用 Windows 系统本地时间；请确认系统时区为北京时间（UTC+8）。`serve` 模式则读取 `config.yaml` 里的 `timezone`。
 

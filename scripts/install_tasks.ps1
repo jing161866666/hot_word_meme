@@ -13,17 +13,17 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
-$ps = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-if (-not (Test-Path $ps)) { $ps = "powershell.exe" }
+$pythonw = (Get-Command pythonw -ErrorAction SilentlyContinue).Source
+if (-not $pythonw) { $pythonw = (Get-Command python -ErrorAction Stop).Source }
 
 $actionDaily = New-ScheduledTaskAction `
-    -Execute $ps `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\scripts\run_daily.ps1`"" `
+    -Execute $pythonw `
+    -Argument "-m hotmeme daily" `
     -WorkingDirectory $root
 
 $actionWeekly = New-ScheduledTaskAction `
-    -Execute $ps `
-    -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$root\scripts\run_weekly.ps1`"" `
+    -Execute $pythonw `
+    -Argument "-m hotmeme weekly" `
     -WorkingDirectory $root
 
 $triggerDaily = New-ScheduledTaskTrigger -Daily -At $DailyTime

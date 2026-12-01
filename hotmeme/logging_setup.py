@@ -19,7 +19,8 @@ def setup_logging(log_dir: Path, verbose: bool = False) -> logging.Logger:
     stream = logging.StreamHandler(sys.stdout)
     stream.setLevel(logging.DEBUG if verbose else logging.INFO)
     stream.setFormatter(fmt)
-    logger.addHandler(stream)
+    if sys.stdout is not None:
+        logger.addHandler(stream)
 
     file_handler = RotatingFileHandler(
         log_dir / "hotmeme.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8"
