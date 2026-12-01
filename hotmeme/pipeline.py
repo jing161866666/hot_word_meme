@@ -117,11 +117,16 @@ def run_review(cfg: Config, store: Store, run_date: str | None = None, out_path:
         dst.close()
 
         with Store(tmp_db) as tmp_store:
-            cfg.set("llm.segment_batch_size", 20)
+            cfg.set("analysis.top_candidates", max(40, int(cfg.get("analysis.top_candidates", 12))))
+            cfg.set("llm.max_candidates", max(80, int(cfg.get("llm.max_candidates", 80))))
             term_count = 0
-            if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "segment":
+            if cfg.get("hanlp.enabled"):
+                term_count = extract_hanlp_terms_for_date(cfg, tmp_store, day.isoformat())
+            elif cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "segment":
                 term_count = extract_terms_for_date(cfg, tmp_store, day.isoformat())
             rows = build_candidates(tmp_store, week, cfg)
+            if cfg.get("llm.enabled") and str(cfg.get("llm.mode", "segment")) == "review":
+                rows = review_candidates(cfg, rows)
             tmp_store.replace_candidates(week, rows)
 
             if out_path:

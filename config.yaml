@@ -59,20 +59,20 @@ hanlp:
   timeout: 60
   batch_size: 50                         # 每批标题/用例数
 
-# 可选：LLM 复核（改由 HanLP 分词后默认关闭，保留给需要时切换）
+# 可选：热词判断用 DeepSeek（HanLP 负责分词/情感）
 llm:
-  enabled: false
-  mode: "segment"                        # segment=LLM 分词并只丢旧词；review=只复核 jieba 候选
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"   # 千问/百炼 OpenAI 兼容接口
-  model: "qwen4-max"                                             # 支持 qwen4-max / qwen-max / qwen-plus
-  api_key: ""                            # 不要填在这里，用 .env / 环境变量
-  api_key_env: "DASHSCOPE_API_KEY"
+  enabled: true
+  mode: "review"                         # review=HanLP 分词后由 DeepSeek 判断热词
+  base_url: "https://api.deepseek.com"
+  model: "deepseek-chat"
+  api_key: ""                            # 不要填在这里，用 .env 的 DEEPSEEK_API_KEY
+  api_key_env: "DEEPSEEK_API_KEY"
   timeout: 90
   batch_size: 12                         # 每次送多少个候选词给模型（review 模式）
-  segment_batch_size: 20                 # 每次送多少条标题给模型（segment 模式）
-  min_confidence: 0.6                    # review 模式：低于该置信度的候选丢弃
-  max_candidates: 80                     # review 模式：每次最多复核多少个候选
-  on_error: "keep"                       # 接口失败时：keep=保留原候选（不中断自动化），drop=全部丢弃
+  segment_batch_size: 20
+  min_confidence: 0.5
+  max_candidates: 80
+  on_error: "keep"                       # 接口失败时：keep=保留原候选（不中断自动化）
 
 analysis:
   top_candidates: 12     # 每周输出多少个候选热梗

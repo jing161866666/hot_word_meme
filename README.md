@@ -20,7 +20,7 @@
 
 | 时间 | 动作 | 产出 |
 | --- | --- | --- |
-| 每天 08:00 | 四平台采集 → HanLP 分词 → 保留新词/热词及语境 → 候选词补 **5 条用例** + HanLP 情感 → 刷新当周表格 | `exports/热梗周报_YYYY-Www.xlsx`（同一周只有一个文件） |
+| 每天 08:00 | 四平台采集 → HanLP 分词 → DeepSeek 判断热词 → 保留语境 → 候选词补 **5 条用例** + HanLP 情感 → 刷新当周表格 | `exports/热梗周报_YYYY-Www.xlsx`（同一周只有一个文件） |
 | 每周一 08:20 | 汇总**上一周** → 候选热梗补 **10–20 条用例** + HanLP 情感 → 覆盖为最终版 | 同一个周文件，状态变为“周度汇总” |
 
 > 周一到周日每天更新的是“候选热词”；周一的“热词汇总”会补齐用例并定稿。所以周中打开表格时，用例数为 0 是正常的。
@@ -163,57 +163,45 @@ HANLP_AUTH=你的HanLP密钥
 - 保留的词全部写入 `每日新词` 表并附原始语境；
 - 每条用例用 HanLP `sentiment_analysis` 标注情感（-1 负面 ~ +1 正面，|score|≤0.2 视为中性）。
 
-### 可选：LLM 复核新词/热梗（默认关闭）
+### 热词判断：DeepSeek（默认启用）
 
-HanLP 分词已覆盖主链路；如需额外用大模型复核，可打开 `llm.enabled`。此时每天/每周生成候选时，会把「候选词 + 出现标题」批量送给大模型复核：
+HanLP 负责分词与情感；候选词是否属于“新词/热词”由 DeepSeek 判断：
 
-- **分词纠错**：例如把错切的 `不city` 合并为 `city不city`（纠正词必须能在标题中找到证据）
-- **判断是否为新词/热梗**：普通词、新闻词、人名地名、博主 ID、错切碎片直接丢弃，**不写入候选表**
-- **置信度过滤**：低于 `min_confidence` 的候选丢弃
+- 输入：HanLP 产出的候选词 + 原始标题
+- 只删除明确的老词、新闻词、人名地名、错切碎片；不确定时倾向保留（宁多勿漏）
+- 判断失败时保留原候选，不中断每日自动化
 
 ```yaml
 llm:
   enabled: true
-  mode: "segment"                # segment=LLM 直接分词并只丢旧词；review=只复核 jieba 候选
-  base_url: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  model: "qwen4-max"             # 也可换 qwen-max / qwen-plus 降成本
-  api_key: ""                    # 不要填在这里
-  api_key_env: "DASHSCOPE_API_KEY"
-  batch_size: 12                 # review 模式每批候选数
-  segment_batch_size: 20         # segment 模式每批标题数
-  min_confidence: 0.6
-  on_error: "keep"               # 接口失败时保留原候选，避免自动化中断；严格模式改成 drop
-```
-
-设置 Key：
-
-```powershell
-# 项目根目录已有 .env.example，复制成 .env 后填入
-Copy-Item .env.example .env
-# .env 内容：DASHSCOPE_API_KEY=sk-...
-
-# 或者临时用环境变量
-$env:DASHSCOPE_API_KEY = "sk-..."
-python -m hotmeme daily
-```
-
-也支持其他 OpenAI 兼容接口，例如 DeepSeek：
-
-```yaml
-llm:
+  mode: "review"                 # HanLP 分词后由 DeepSeek 判断热词
   base_url: "https://api.deepseek.com"
   model: "deepseek-chat"
+  api_key: ""                    # 不要填在这里
   api_key_env: "DEEPSEEK_API_KEY"
+  batch_size: 12
+  min_confidence: 0.5
+  on_error: "keep"
 ```
+
+在 `.env` 配置 Key（已被 gitignore）：
+
+```text
+DEEPSEEK_API_KEY=sk-...
+```
+
+审核（不覆盖正式周报）：
+
+```powershell
+python -m hotmeme review --date 2026-12-01
+```
+
+该命令会复制临时库、重跑 HanLP 分词与 DeepSeek 判断，输出 `exports/审核_热梗_*.xlsx`，正式 `热梗周报_2026-W49.xlsx` 不会被改动。
 
 说明：
 
-- **`mode: "segment"`（默认）**：LLM 直接对标题做语义分词，只丢弃旧词/普通词；候选由 LLM 词条统计，不再依赖 jieba 分词。
-- **`mode: "review"`**：仍用 jieba 产出候选，再由 LLM 复核（兼容旧行为）。
-- 审核预览：`python -m hotmeme review --date 2026-11-30` 会复制一份临时库重跑，输出 `exports/审核_热梗_*.xlsx`，**不覆盖正式周报**。
-- 原始内容（items）和每日词表仍然保留，用于词频/趋势统计；**只有“候选热梗”表会被 LLM 过滤**。
-- 每天约 201 条标题、每批 20 条，约 11 次请求；周报再复核一次。
-- 没有配 Key 或接口失败时，自动回退到 jieba 候选，自动化不会中断。
+- 原始内容（items）和每日词表仍然保留；**只有“候选热梗”表会被 DeepSeek 过滤**。
+- 没有配 Key 或接口失败时，`on_error: keep` 会保留原候选，自动化不中断。
 - 不要把 Key 写进 `config.yaml` 或提交到 Git；`.env` 已在 `.gitignore` 中。
 
 ### 平台与数据源
