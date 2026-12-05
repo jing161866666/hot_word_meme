@@ -1,6 +1,7 @@
 data/
 logs/
 exports/
+output/
 __pycache__/
 *.pyc
 .venv/

@@ -1,0 +1,27 @@
+{
+  "accounts": [
+    {
+      "name": "梗指南",
+      "mid": 94510621
+    },
+    {
+      "name": "梗百科",
+      "mid": 1544008396
+    },
+    {
+      "name": "梗的知识",
+      "mid": 3583473
+    }
+  ],
+  "crawl": {
+    "delay": 0.55,
+    "detail_limit": 120,
+    "cookie": ""
+  },
+  "llm": {
+    "api_key": "",
+    "base_url": "https://api.deepseek.com/v1",
+    "model": "deepseek-chat",
+    "batch_size": 8
+  }
+}
